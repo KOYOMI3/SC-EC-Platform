@@ -1,0 +1,2549 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=1440" />
+<title>电池包智能体平台 · 知识检索与问答</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    /* ink + electric blue, very subtle warm undertone in surfaces */
+    --bg:        #f5f7fb;
+    --bg-1:      #eef1f7;
+    --surface:   #ffffff;
+    --surface-2: #f4f7fc;
+    --surface-3: #e9eef7;
+    --line:      #dde3ee;
+    --line-2:    #c8d1e0;
+    --ink:       #0e1626;
+    --ink-2:     #33405a;
+    --ink-3:     #647190;
+    --ink-4:     #8a96b0;
+    --accent:    #5b8cff;     /* electric blue */
+    --accent-2:  #7aa8ff;
+    --accent-soft:#1b2a52;
+    --ok:        #57c79a;
+    --warn:      #e5b061;
+    --danger:    #e07a7a;
+    --r-sm: 6px;
+    --r-md: 10px;
+    --r-lg: 14px;
+    --r-xl: 20px;
+    --shadow: 0 30px 60px -20px rgba(0,0,0,0.55);
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:var(--bg);color:var(--ink);font-family:"Noto Sans SC","Manrope",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased;}
+  body{min-height:100vh;}
+  .mono{font-family:"JetBrains Mono",monospace;letter-spacing:.02em;}
+  ::-webkit-scrollbar{width:10px;height:10px}
+  ::-webkit-scrollbar-track{background:transparent}
+  ::-webkit-scrollbar-thumb{background:var(--line-2);border-radius:10px;border:2px solid var(--bg)}
+  ::-webkit-scrollbar-thumb:hover{background:#3a4a72}
+  button{font-family:inherit;color:inherit;cursor:pointer;border:none;background:none;padding:0}
+  input,textarea{font-family:inherit;color:inherit}
+  a{color:inherit;text-decoration:none}
+
+  /* background grid + glow */
+  body::before{
+    content:"";position:fixed;inset:0;pointer-events:none;z-index:0;
+    background:
+      radial-gradient(900px 500px at 85% -10%, var(--glow-1, rgba(91,140,255,.10)), transparent 60%),
+      radial-gradient(700px 400px at -10% 90%, var(--glow-2, rgba(91,140,255,.06)), transparent 60%),
+      linear-gradient(180deg, transparent 0, rgba(15,22,38,.04) 100%);
+  }
+  body::after{
+    content:"";position:fixed;inset:0;pointer-events:none;z-index:0;opacity:.35;
+    background-image:
+      linear-gradient(var(--line) 1px, transparent 1px),
+      linear-gradient(90deg, var(--line) 1px, transparent 1px);
+    background-size: 56px 56px;
+    mask-image: radial-gradient(circle at 50% 30%, black 0%, transparent 75%);
+  }
+
+  #root{position:relative;z-index:1;}
+</style>
+</head>
+<body>
+<div id="root"></div>
+
+<script>
+  // Tweakable defaults — host rewrites this block on disk via __edit_mode_set_keys
+  window.TWEAKS_DEFAULTS = /*EDITMODE-BEGIN*/{
+    "accent": "electric-blue",
+    "density": "comfortable",
+    "useRealApi": false,
+    "apiBaseUrl": "https://api.dify.ai/v1",
+    "apiKey": "",
+    "userId": "battery-platform-user"
+  }/*EDITMODE-END*/;
+</script>
+
+<script src="https://unpkg.com/react@18.3.1/umd/react.development.js" integrity="sha384-hD6/rw4ppMLGNu3tX5cjIb+uRZ7UkRJ6BPkLpg4hAu/6onKUg4lLsHAs9EBPT82L" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" integrity="sha384-u6aeetuaXnQ38mYT8rp6sbXaQe3NL9t+IBXmnYxwkUI2Hw4bsp2Wvmx4yRQF1uAm" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" integrity="sha384-m08KidiNqLdpJqLq95G/LEi8Qvjl/xUYll3QILypMoQ65QorJ9Lvtp2RXYGBFj1y" crossorigin="anonymous"></script>
+
+
+
+<!-- ========== tweaks-panel.jsx  —  Tweaks panel (host protocol + control primitives) ========== -->
+<script type="text/babel" data-source="tweaks-panel.jsx">
+
+// tweaks-panel.jsx
+// Reusable Tweaks shell + form-control helpers.
+//
+// Owns the host protocol (listens for __activate_edit_mode / __deactivate_edit_mode,
+// posts __edit_mode_available / __edit_mode_set_keys / __edit_mode_dismissed) so
+// individual prototypes don't re-roll it. Ships a consistent set of controls so you
+// don't hand-draw <input type="range">, segmented radios, steppers, etc.
+//
+// Usage (in an HTML file that loads React + Babel):
+//
+//   const TWEAK_DEFAULTS = /*EDITMODE-BEGIN*/{
+//     "primaryColor": "#D97757",
+//     "palette": ["#D97757", "#29261b", "#f6f4ef"],
+//     "fontSize": 16,
+//     "density": "regular",
+//     "dark": false
+//   }/*EDITMODE-END*/;
+//
+//   function App() {
+//     const [t, setTweak] = useTweaks(TWEAK_DEFAULTS);
+//     return (
+//       <div style={{ fontSize: t.fontSize, color: t.primaryColor }}>
+//         Hello
+//         <TweaksPanel>
+//           <TweakSection label="Typography" />
+//           <TweakSlider label="Font size" value={t.fontSize} min={10} max={32} unit="px"
+//                        onChange={(v) => setTweak('fontSize', v)} />
+//           <TweakRadio  label="Density" value={t.density}
+//                        options={['compact', 'regular', 'comfy']}
+//                        onChange={(v) => setTweak('density', v)} />
+//           <TweakSection label="Theme" />
+//           <TweakColor  label="Primary" value={t.primaryColor}
+//                        options={['#D97757', '#2A6FDB', '#1F8A5B', '#7A5AE0']}
+//                        onChange={(v) => setTweak('primaryColor', v)} />
+//           <TweakColor  label="Palette" value={t.palette}
+//                        options={[['#D97757', '#29261b', '#f6f4ef'],
+//                                  ['#475569', '#0f172a', '#f1f5f9']]}
+//                        onChange={(v) => setTweak('palette', v)} />
+//           <TweakToggle label="Dark mode" value={t.dark}
+//                        onChange={(v) => setTweak('dark', v)} />
+//         </TweaksPanel>
+//       </div>
+//     );
+//   }
+//
+// ─────────────────────────────────────────────────────────────────────────────
+
+const __TWEAKS_STYLE = `
+  .twk-panel{position:fixed;right:16px;bottom:16px;z-index:2147483646;width:280px;
+    max-height:calc(100vh - 32px);display:flex;flex-direction:column;
+    transform:scale(var(--dc-inv-zoom,1));transform-origin:bottom right;
+    background:rgba(250,249,247,.78);color:#29261b;
+    -webkit-backdrop-filter:blur(24px) saturate(160%);backdrop-filter:blur(24px) saturate(160%);
+    border:.5px solid rgba(255,255,255,.6);border-radius:14px;
+    box-shadow:0 1px 0 rgba(255,255,255,.5) inset,0 12px 40px rgba(0,0,0,.18);
+    font:11.5px/1.4 ui-sans-serif,system-ui,-apple-system,sans-serif;overflow:hidden}
+  .twk-hd{display:flex;align-items:center;justify-content:space-between;
+    padding:10px 8px 10px 14px;cursor:move;user-select:none}
+  .twk-hd b{font-size:12px;font-weight:600;letter-spacing:.01em}
+  .twk-x{appearance:none;border:0;background:transparent;color:rgba(41,38,27,.55);
+    width:22px;height:22px;border-radius:6px;cursor:default;font-size:13px;line-height:1}
+  .twk-x:hover{background:rgba(0,0,0,.06);color:#29261b}
+  .twk-body{padding:2px 14px 14px;display:flex;flex-direction:column;gap:10px;
+    overflow-y:auto;overflow-x:hidden;min-height:0;
+    scrollbar-width:thin;scrollbar-color:rgba(0,0,0,.15) transparent}
+  .twk-body::-webkit-scrollbar{width:8px}
+  .twk-body::-webkit-scrollbar-track{background:transparent;margin:2px}
+  .twk-body::-webkit-scrollbar-thumb{background:rgba(0,0,0,.15);border-radius:4px;
+    border:2px solid transparent;background-clip:content-box}
+  .twk-body::-webkit-scrollbar-thumb:hover{background:rgba(0,0,0,.25);
+    border:2px solid transparent;background-clip:content-box}
+  .twk-row{display:flex;flex-direction:column;gap:5px}
+  .twk-row-h{flex-direction:row;align-items:center;justify-content:space-between;gap:10px}
+  .twk-lbl{display:flex;justify-content:space-between;align-items:baseline;
+    color:rgba(41,38,27,.72)}
+  .twk-lbl>span:first-child{font-weight:500}
+  .twk-val{color:rgba(41,38,27,.5);font-variant-numeric:tabular-nums}
+
+  .twk-sect{font-size:10px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;
+    color:rgba(41,38,27,.45);padding:10px 0 0}
+  .twk-sect:first-child{padding-top:0}
+
+  .twk-field{appearance:none;box-sizing:border-box;width:100%;min-width:0;height:26px;padding:0 8px;
+    border:.5px solid rgba(0,0,0,.1);border-radius:7px;
+    background:rgba(255,255,255,.6);color:inherit;font:inherit;outline:none}
+  .twk-field:focus{border-color:rgba(0,0,0,.25);background:rgba(255,255,255,.85)}
+  select.twk-field{padding-right:22px;
+    background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'><path fill='rgba(0,0,0,.5)' d='M0 0h10L5 6z'/></svg>");
+    background-repeat:no-repeat;background-position:right 8px center}
+
+  .twk-slider{appearance:none;-webkit-appearance:none;width:100%;height:4px;margin:6px 0;
+    border-radius:999px;background:rgba(0,0,0,.12);outline:none}
+  .twk-slider::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;
+    width:14px;height:14px;border-radius:50%;background:#fff;
+    border:.5px solid rgba(0,0,0,.12);box-shadow:0 1px 3px rgba(0,0,0,.2);cursor:default}
+  .twk-slider::-moz-range-thumb{width:14px;height:14px;border-radius:50%;
+    background:#fff;border:.5px solid rgba(0,0,0,.12);box-shadow:0 1px 3px rgba(0,0,0,.2);cursor:default}
+
+  .twk-seg{position:relative;display:flex;padding:2px;border-radius:8px;
+    background:rgba(0,0,0,.06);user-select:none}
+  .twk-seg-thumb{position:absolute;top:2px;bottom:2px;border-radius:6px;
+    background:rgba(255,255,255,.9);box-shadow:0 1px 2px rgba(0,0,0,.12);
+    transition:left .15s cubic-bezier(.3,.7,.4,1),width .15s}
+  .twk-seg.dragging .twk-seg-thumb{transition:none}
+  .twk-seg button{appearance:none;position:relative;z-index:1;flex:1;border:0;
+    background:transparent;color:inherit;font:inherit;font-weight:500;min-height:22px;
+    border-radius:6px;cursor:default;padding:4px 6px;line-height:1.2;
+    overflow-wrap:anywhere}
+
+  .twk-toggle{position:relative;width:32px;height:18px;border:0;border-radius:999px;
+    background:rgba(0,0,0,.15);transition:background .15s;cursor:default;padding:0}
+  .twk-toggle[data-on="1"]{background:#34c759}
+  .twk-toggle i{position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;
+    background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:transform .15s}
+  .twk-toggle[data-on="1"] i{transform:translateX(14px)}
+
+  .twk-num{display:flex;align-items:center;box-sizing:border-box;min-width:0;height:26px;padding:0 0 0 8px;
+    border:.5px solid rgba(0,0,0,.1);border-radius:7px;background:rgba(255,255,255,.6)}
+  .twk-num-lbl{font-weight:500;color:rgba(41,38,27,.6);cursor:ew-resize;
+    user-select:none;padding-right:8px}
+  .twk-num input{flex:1;min-width:0;height:100%;border:0;background:transparent;
+    font:inherit;font-variant-numeric:tabular-nums;text-align:right;padding:0 8px 0 0;
+    outline:none;color:inherit;-moz-appearance:textfield}
+  .twk-num input::-webkit-inner-spin-button,.twk-num input::-webkit-outer-spin-button{
+    -webkit-appearance:none;margin:0}
+  .twk-num-unit{padding-right:8px;color:rgba(41,38,27,.45)}
+
+  .twk-btn{appearance:none;height:26px;padding:0 12px;border:0;border-radius:7px;
+    background:rgba(0,0,0,.78);color:#fff;font:inherit;font-weight:500;cursor:default}
+  .twk-btn:hover{background:rgba(0,0,0,.88)}
+  .twk-btn.secondary{background:rgba(0,0,0,.06);color:inherit}
+  .twk-btn.secondary:hover{background:rgba(0,0,0,.1)}
+
+  .twk-swatch{appearance:none;-webkit-appearance:none;width:56px;height:22px;
+    border:.5px solid rgba(0,0,0,.1);border-radius:6px;padding:0;cursor:default;
+    background:transparent;flex-shrink:0}
+  .twk-swatch::-webkit-color-swatch-wrapper{padding:0}
+  .twk-swatch::-webkit-color-swatch{border:0;border-radius:5.5px}
+  .twk-swatch::-moz-color-swatch{border:0;border-radius:5.5px}
+
+  .twk-chips{display:flex;gap:6px}
+  .twk-chip{position:relative;appearance:none;flex:1;min-width:0;height:46px;
+    padding:0;border:0;border-radius:6px;overflow:hidden;cursor:default;
+    box-shadow:0 0 0 .5px rgba(0,0,0,.12),0 1px 2px rgba(0,0,0,.06);
+    transition:transform .12s cubic-bezier(.3,.7,.4,1),box-shadow .12s}
+  .twk-chip:hover{transform:translateY(-1px);
+    box-shadow:0 0 0 .5px rgba(0,0,0,.18),0 4px 10px rgba(0,0,0,.12)}
+  .twk-chip[data-on="1"]{box-shadow:0 0 0 1.5px rgba(0,0,0,.85),
+    0 2px 6px rgba(0,0,0,.15)}
+  .twk-chip>span{position:absolute;top:0;bottom:0;right:0;width:34%;
+    display:flex;flex-direction:column;box-shadow:-1px 0 0 rgba(0,0,0,.1)}
+  .twk-chip>span>i{flex:1;box-shadow:0 -1px 0 rgba(0,0,0,.1)}
+  .twk-chip>span>i:first-child{box-shadow:none}
+  .twk-chip svg{position:absolute;top:6px;left:6px;width:13px;height:13px;
+    filter:drop-shadow(0 1px 1px rgba(0,0,0,.3))}
+`;
+
+// ── useTweaks ───────────────────────────────────────────────────────────────
+// Single source of truth for tweak values. setTweak persists via the host
+// (__edit_mode_set_keys → host rewrites the EDITMODE block on disk).
+function useTweaks(defaults) {
+  const [values, setValues] = React.useState(defaults);
+  // Accepts either setTweak('key', value) or setTweak({ key: value, ... }) so a
+  // useState-style call doesn't write a "[object Object]" key into the persisted
+  // JSON block.
+  const setTweak = React.useCallback((keyOrEdits, val) => {
+    const edits = typeof keyOrEdits === 'object' && keyOrEdits !== null
+      ? keyOrEdits : { [keyOrEdits]: val };
+    setValues((prev) => ({ ...prev, ...edits }));
+    window.parent.postMessage({ type: '__edit_mode_set_keys', edits }, '*');
+    // Same-window signal so in-page listeners (deck-stage rail thumbnails)
+    // can react — the parent message only reaches the host, not peers.
+    window.dispatchEvent(new CustomEvent('tweakchange', { detail: edits }));
+  }, []);
+  return [values, setTweak];
+}
+
+// ── TweaksPanel ─────────────────────────────────────────────────────────────
+// Floating shell. Registers the protocol listener BEFORE announcing
+// availability — if the announce ran first, the host's activate could land
+// before our handler exists and the toolbar toggle would silently no-op.
+// The close button posts __edit_mode_dismissed so the host's toolbar toggle
+// flips off in lockstep; the host echoes __deactivate_edit_mode back which
+// is what actually hides the panel.
+function TweaksPanel({ title = 'Tweaks', children }) {
+  const [open, setOpen] = React.useState(false);
+  const dragRef = React.useRef(null);
+  const offsetRef = React.useRef({ x: 16, y: 16 });
+  const PAD = 16;
+
+  const clampToViewport = React.useCallback(() => {
+    const panel = dragRef.current;
+    if (!panel) return;
+    const w = panel.offsetWidth, h = panel.offsetHeight;
+    const maxRight = Math.max(PAD, window.innerWidth - w - PAD);
+    const maxBottom = Math.max(PAD, window.innerHeight - h - PAD);
+    offsetRef.current = {
+      x: Math.min(maxRight, Math.max(PAD, offsetRef.current.x)),
+      y: Math.min(maxBottom, Math.max(PAD, offsetRef.current.y)),
+    };
+    panel.style.right = offsetRef.current.x + 'px';
+    panel.style.bottom = offsetRef.current.y + 'px';
+  }, []);
+
+  React.useEffect(() => {
+    if (!open) return;
+    clampToViewport();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', clampToViewport);
+      return () => window.removeEventListener('resize', clampToViewport);
+    }
+    const ro = new ResizeObserver(clampToViewport);
+    ro.observe(document.documentElement);
+    return () => ro.disconnect();
+  }, [open, clampToViewport]);
+
+  React.useEffect(() => {
+    const onMsg = (e) => {
+      const t = e?.data?.type;
+      if (t === '__activate_edit_mode') setOpen(true);
+      else if (t === '__deactivate_edit_mode') setOpen(false);
+    };
+    window.addEventListener('message', onMsg);
+    window.parent.postMessage({ type: '__edit_mode_available' }, '*');
+    return () => window.removeEventListener('message', onMsg);
+  }, []);
+
+  const dismiss = () => {
+    setOpen(false);
+    window.parent.postMessage({ type: '__edit_mode_dismissed' }, '*');
+  };
+
+  const onDragStart = (e) => {
+    const panel = dragRef.current;
+    if (!panel) return;
+    const r = panel.getBoundingClientRect();
+    const sx = e.clientX, sy = e.clientY;
+    const startRight = window.innerWidth - r.right;
+    const startBottom = window.innerHeight - r.bottom;
+    const move = (ev) => {
+      offsetRef.current = {
+        x: startRight - (ev.clientX - sx),
+        y: startBottom - (ev.clientY - sy),
+      };
+      clampToViewport();
+    };
+    const up = () => {
+      window.removeEventListener('mousemove', move);
+      window.removeEventListener('mouseup', up);
+    };
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+  };
+
+  if (!open) return null;
+  return (
+    <>
+      <style>{__TWEAKS_STYLE}</style>
+      <div ref={dragRef} className="twk-panel" data-omelette-chrome=""
+           style={{ right: offsetRef.current.x, bottom: offsetRef.current.y }}>
+        <div className="twk-hd" onMouseDown={onDragStart}>
+          <b>{title}</b>
+          <button className="twk-x" aria-label="Close tweaks"
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={dismiss}>✕</button>
+        </div>
+        <div className="twk-body">
+          {children}
+        </div>
+      </div>
+    </>
+  );
+}
+
+// ── Layout helpers ──────────────────────────────────────────────────────────
+
+function TweakSection({ label, children }) {
+  return (
+    <>
+      <div className="twk-sect">{label}</div>
+      {children}
+    </>
+  );
+}
+
+function TweakRow({ label, value, children, inline = false }) {
+  return (
+    <div className={inline ? 'twk-row twk-row-h' : 'twk-row'}>
+      <div className="twk-lbl">
+        <span>{label}</span>
+        {value != null && <span className="twk-val">{value}</span>}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+// ── Controls ────────────────────────────────────────────────────────────────
+
+function TweakSlider({ label, value, min = 0, max = 100, step = 1, unit = '', onChange }) {
+  return (
+    <TweakRow label={label} value={`${value}${unit}`}>
+      <input type="range" className="twk-slider" min={min} max={max} step={step}
+             value={value} onChange={(e) => onChange(Number(e.target.value))} />
+    </TweakRow>
+  );
+}
+
+function TweakToggle({ label, value, onChange }) {
+  return (
+    <div className="twk-row twk-row-h">
+      <div className="twk-lbl"><span>{label}</span></div>
+      <button type="button" className="twk-toggle" data-on={value ? '1' : '0'}
+              role="switch" aria-checked={!!value}
+              onClick={() => onChange(!value)}><i /></button>
+    </div>
+  );
+}
+
+function TweakRadio({ label, value, options, onChange }) {
+  const trackRef = React.useRef(null);
+  const [dragging, setDragging] = React.useState(false);
+  // The active value is read by pointer-move handlers attached for the lifetime
+  // of a drag — ref it so a stale closure doesn't fire onChange for every move.
+  const valueRef = React.useRef(value);
+  valueRef.current = value;
+
+  // Segments wrap mid-word once per-segment width runs out. The track is
+  // ~248px (280 panel − 28 body pad − 4 seg pad), each button loses 12px
+  // to its own padding, and 11.5px system-ui averages ~6.3px/char — so 2
+  // options fit ~16 chars each, 3 fit ~10. Past that (or >3 options), fall
+  // back to a dropdown rather than wrap.
+  const labelLen = (o) => String(typeof o === 'object' ? o.label : o).length;
+  const maxLen = options.reduce((m, o) => Math.max(m, labelLen(o)), 0);
+  const fitsAsSegments = maxLen <= ({ 2: 16, 3: 10 }[options.length] ?? 0);
+  if (!fitsAsSegments) {
+    // <select> emits strings — map back to the original option value so the
+    // fallback stays type-preserving (numbers, booleans) like the segment path.
+    const resolve = (s) => {
+      const m = options.find((o) => String(typeof o === 'object' ? o.value : o) === s);
+      return m === undefined ? s : typeof m === 'object' ? m.value : m;
+    };
+    return <TweakSelect label={label} value={value} options={options}
+                        onChange={(s) => onChange(resolve(s))} />;
+  }
+  const opts = options.map((o) => (typeof o === 'object' ? o : { value: o, label: o }));
+  const idx = Math.max(0, opts.findIndex((o) => o.value === value));
+  const n = opts.length;
+
+  const segAt = (clientX) => {
+    const r = trackRef.current.getBoundingClientRect();
+    const inner = r.width - 4;
+    const i = Math.floor(((clientX - r.left - 2) / inner) * n);
+    return opts[Math.max(0, Math.min(n - 1, i))].value;
+  };
+
+  const onPointerDown = (e) => {
+    setDragging(true);
+    const v0 = segAt(e.clientX);
+    if (v0 !== valueRef.current) onChange(v0);
+    const move = (ev) => {
+      if (!trackRef.current) return;
+      const v = segAt(ev.clientX);
+      if (v !== valueRef.current) onChange(v);
+    };
+    const up = () => {
+      setDragging(false);
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+
+  return (
+    <TweakRow label={label}>
+      <div ref={trackRef} role="radiogroup" onPointerDown={onPointerDown}
+           className={dragging ? 'twk-seg dragging' : 'twk-seg'}>
+        <div className="twk-seg-thumb"
+             style={{ left: `calc(2px + ${idx} * (100% - 4px) / ${n})`,
+                      width: `calc((100% - 4px) / ${n})` }} />
+        {opts.map((o) => (
+          <button key={o.value} type="button" role="radio" aria-checked={o.value === value}>
+            {o.label}
+          </button>
+        ))}
+      </div>
+    </TweakRow>
+  );
+}
+
+function TweakSelect({ label, value, options, onChange }) {
+  return (
+    <TweakRow label={label}>
+      <select className="twk-field" value={value} onChange={(e) => onChange(e.target.value)}>
+        {options.map((o) => {
+          const v = typeof o === 'object' ? o.value : o;
+          const l = typeof o === 'object' ? o.label : o;
+          return <option key={v} value={v}>{l}</option>;
+        })}
+      </select>
+    </TweakRow>
+  );
+}
+
+function TweakText({ label, value, placeholder, onChange }) {
+  return (
+    <TweakRow label={label}>
+      <input className="twk-field" type="text" value={value} placeholder={placeholder}
+             onChange={(e) => onChange(e.target.value)} />
+    </TweakRow>
+  );
+}
+
+function TweakNumber({ label, value, min, max, step = 1, unit = '', onChange }) {
+  const clamp = (n) => {
+    if (min != null && n < min) return min;
+    if (max != null && n > max) return max;
+    return n;
+  };
+  const startRef = React.useRef({ x: 0, val: 0 });
+  const onScrubStart = (e) => {
+    e.preventDefault();
+    startRef.current = { x: e.clientX, val: value };
+    const decimals = (String(step).split('.')[1] || '').length;
+    const move = (ev) => {
+      const dx = ev.clientX - startRef.current.x;
+      const raw = startRef.current.val + dx * step;
+      const snapped = Math.round(raw / step) * step;
+      onChange(clamp(Number(snapped.toFixed(decimals))));
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+  return (
+    <div className="twk-num">
+      <span className="twk-num-lbl" onPointerDown={onScrubStart}>{label}</span>
+      <input type="number" value={value} min={min} max={max} step={step}
+             onChange={(e) => onChange(clamp(Number(e.target.value)))} />
+      {unit && <span className="twk-num-unit">{unit}</span>}
+    </div>
+  );
+}
+
+// Relative-luminance contrast pick — checkmarks drawn over a swatch need to
+// read on both #111 and #fafafa without per-option configuration. Hex input
+// only (#rgb / #rrggbb); named or rgb()/hsl() colors fall through to "light".
+function __twkIsLight(hex) {
+  const h = String(hex).replace('#', '');
+  const x = h.length === 3 ? h.replace(/./g, (c) => c + c) : h.padEnd(6, '0');
+  const n = parseInt(x.slice(0, 6), 16);
+  if (Number.isNaN(n)) return true;
+  const r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+  return r * 299 + g * 587 + b * 114 > 148000;
+}
+
+const __TwkCheck = ({ light }) => (
+  <svg viewBox="0 0 14 14" aria-hidden="true">
+    <path d="M3 7.2 5.8 10 11 4.2" fill="none" strokeWidth="2.2"
+          strokeLinecap="round" strokeLinejoin="round"
+          stroke={light ? 'rgba(0,0,0,.78)' : '#fff'} />
+  </svg>
+);
+
+// TweakColor — curated color/palette picker. Each option is either a single
+// hex string or an array of 1-5 hex strings; the card adapts — a lone color
+// renders solid, a palette renders colors[0] as the hero (left ~2/3) with the
+// rest stacked in a sharp column on the right. onChange emits the
+// option in the shape it was passed (string stays string, array stays array).
+// Without options it falls back to the native color input for back-compat.
+function TweakColor({ label, value, options, onChange }) {
+  if (!options || !options.length) {
+    return (
+      <div className="twk-row twk-row-h">
+        <div className="twk-lbl"><span>{label}</span></div>
+        <input type="color" className="twk-swatch" value={value}
+               onChange={(e) => onChange(e.target.value)} />
+      </div>
+    );
+  }
+  // Native <input type=color> emits lowercase hex per the HTML spec, so
+  // compare case-insensitively. String() guards JSON.stringify(undefined),
+  // which returns the primitive undefined (no .toLowerCase).
+  const key = (o) => String(JSON.stringify(o)).toLowerCase();
+  const cur = key(value);
+  return (
+    <TweakRow label={label}>
+      <div className="twk-chips" role="radiogroup">
+        {options.map((o, i) => {
+          const colors = Array.isArray(o) ? o : [o];
+          const [hero, ...rest] = colors;
+          const sup = rest.slice(0, 4);
+          const on = key(o) === cur;
+          return (
+            <button key={i} type="button" className="twk-chip" role="radio"
+                    aria-checked={on} data-on={on ? '1' : '0'}
+                    aria-label={colors.join(', ')} title={colors.join(' · ')}
+                    style={{ background: hero }}
+                    onClick={() => onChange(o)}>
+              {sup.length > 0 && (
+                <span>
+                  {sup.map((c, j) => <i key={j} style={{ background: c }} />)}
+                </span>
+              )}
+              {on && <__TwkCheck light={__twkIsLight(hero)} />}
+            </button>
+          );
+        })}
+      </div>
+    </TweakRow>
+  );
+}
+
+function TweakButton({ label, onClick, secondary = false }) {
+  return (
+    <button type="button" className={secondary ? 'twk-btn secondary' : 'twk-btn'}
+            onClick={onClick}>{label}</button>
+  );
+}
+
+Object.assign(window, {
+  useTweaks, TweaksPanel, TweakSection, TweakRow,
+  TweakSlider, TweakToggle, TweakRadio, TweakSelect,
+  TweakText, TweakNumber, TweakColor, TweakButton,
+});
+
+</script>
+
+<!-- ========== data.jsx  —  Mock knowledge base data (process docs, failures, projects, canned Q&A) ========== -->
+<script type="text/babel" data-source="data.jsx">
+/* ---------- mock knowledge base data ---------- */
+
+const PROCESS_DOCS = [
+  { id:"SC-001", name:"动力电池PPAP提交流程", ver:"V3.2", cat:"质量体系", tags:["PPAP","量产准入"], updated:"2026-04-18", pages:42, owner:"质量部" },
+  { id:"SC-002", name:"APQP五阶段评审检查清单", ver:"V2.0", cat:"质量体系", tags:["APQP","项目阶段"], updated:"2026-03-09", pages:18, owner:"项目管理部" },
+  { id:"SC-003", name:"IATF16949体系内审作业指导书", ver:"V4.1", cat:"质量体系", tags:["内审","体系"], updated:"2026-02-22", pages:55, owner:"质量部" },
+  { id:"SC-004", name:"工程变更ECN处理流程", ver:"V2.3", cat:"变更管理", tags:["ECN","变更"], updated:"2026-05-02", pages:12, owner:"研发管理部" },
+  { id:"SC-005", name:"不合格品NCR处理SOP", ver:"V1.7", cat:"质量异常", tags:["NCR","隔离"], updated:"2026-04-01", pages:22, owner:"质量部" },
+  { id:"SC-006", name:"供应商SQE审核清单", ver:"V3.0", cat:"供应链", tags:["SQE","审核"], updated:"2026-01-15", pages:36, owner:"采购部" },
+  { id:"SC-007", name:"电芯来料检验IQC规范", ver:"V2.4", cat:"来料检验", tags:["IQC","电芯"], updated:"2026-03-28", pages:48, owner:"品保部" },
+  { id:"SC-008", name:"模组装配过程SPC监控方案", ver:"V1.5", cat:"过程控制", tags:["SPC","Cpk"], updated:"2026-04-11", pages:30, owner:"工艺部" },
+  { id:"SC-009", name:"电池包EOL测试流程", ver:"V2.2", cat:"过程控制", tags:["EOL","测试"], updated:"2026-05-10", pages:24, owner:"测试中心" },
+  { id:"SC-010", name:"8D问题分析报告模板与指引", ver:"V3.1", cat:"质量异常", tags:["8D","根因"], updated:"2026-02-06", pages:16, owner:"质量部" },
+  { id:"SC-011", name:"量产爬坡SOP · Cell-to-Pack产线", ver:"V1.2", cat:"量产准入", tags:["爬坡","CTP"], updated:"2026-04-25", pages:28, owner:"生产部" },
+  { id:"SC-012", name:"产线节拍OEE统计办法", ver:"V1.0", cat:"过程控制", tags:["OEE","节拍"], updated:"2026-03-15", pages:14, owner:"生产部" },
+  { id:"SC-013", name:"首件检验FAI流程", ver:"V2.0", cat:"过程控制", tags:["FAI","首件"], updated:"2026-01-30", pages:10, owner:"品保部" },
+  { id:"SC-014", name:"关键特性 CC/SC 识别准则", ver:"V1.3", cat:"质量体系", tags:["CC","SC","特性"], updated:"2026-02-18", pages:20, owner:"质量部" },
+  { id:"SC-015", name:"返工返修Rework作业规范", ver:"V2.1", cat:"质量异常", tags:["Rework","返修"], updated:"2026-04-07", pages:26, owner:"工艺部" },
+  { id:"SC-016", name:"售后失效件NTF判定流程", ver:"V1.4", cat:"售后服务", tags:["NTF","售后"], updated:"2026-03-22", pages:18, owner:"售后服务部" },
+  { id:"SC-017", name:"控制计划 Control Plan 编制规范", ver:"V2.0", cat:"质量体系", tags:["CP","控制计划"], updated:"2026-02-11", pages:32, owner:"质量部" },
+  { id:"SC-018", name:"DFMEA / PFMEA 联动评审办法", ver:"V1.6", cat:"风险管理", tags:["FMEA","风险"], updated:"2026-04-19", pages:40, owner:"研发管理部" },
+  { id:"SC-019", name:"MSA测量系统分析指南", ver:"V1.1", cat:"过程控制", tags:["MSA","计量"], updated:"2026-01-08", pages:22, owner:"品保部" },
+  { id:"SC-020", name:"校准与计量管理办法", ver:"V2.2", cat:"过程控制", tags:["校准","计量"], updated:"2026-03-04", pages:14, owner:"品保部" },
+  { id:"SC-021", name:"库存先进先出FIFO作业规范", ver:"V1.0", cat:"供应链", tags:["FIFO","库存"], updated:"2026-02-27", pages:8,  owner:"物流部" },
+  { id:"SC-022", name:"下线包装与运输防护规范", ver:"V1.8", cat:"出货物流", tags:["包装","防护"], updated:"2026-04-30", pages:20, owner:"物流部" },
+  { id:"SC-023", name:"高压安全作业许可SOP",     ver:"V2.0", cat:"EHS安全", tags:["高压","EHS"], updated:"2026-05-15", pages:18, owner:"EHS部" },
+  { id:"SC-024", name:"实验室样件追溯管理细则",   ver:"V1.2", cat:"研发管理", tags:["追溯","样件"], updated:"2026-03-19", pages:12, owner:"研发管理部" },
+];
+
+const PROCESS_CATS = ["质量体系","变更管理","质量异常","供应链","来料检验","过程控制","量产准入","售后服务","风险管理","出货物流","EHS安全","研发管理"];
+
+
+/* ---------- failure analysis: grouped by OEM customer ---------- */
+
+const FAILURE_GROUPS = [
+  {
+    oem:"BMW", region:"DE", color:"#4ea3ff",
+    platform:"Neue Klasse · Gen6 圆柱",
+    stats:{ cases:42, open:6, closed:36, mttr:"7.2d" },
+    items:[
+      { code:"F-BMW-2604-01", title:"高压互锁 HVIL 异常断开", type:"客诉失效", sev:"A", date:"2026-05-12", root:"连接器卡扣应力松弛", status:"已关闭" },
+      { code:"F-BMW-2604-02", title:"模组膨胀力超上限报警",   type:"测试失效", sev:"B", date:"2026-05-04", root:"端板刚度仿真偏差",   status:"分析中" },
+      { code:"F-BMW-2603-08", title:"BMS 报 SOC 跳变 4%",     type:"客诉失效", sev:"B", date:"2026-04-21", root:"AFE 采样滤波系数错误", status:"已关闭" },
+      { code:"F-BMW-2603-05", title:"低温(-25℃) 启动内阻异常",type:"测试失效", sev:"C", date:"2026-04-09", root:"电解液配方批次差异",   status:"已关闭" },
+    ]
+  },
+  {
+    oem:"Mercedes-Benz", region:"DE", color:"#9aa3b8",
+    platform:"MMA / EQXX 下沉电池",
+    stats:{ cases:31, open:3, closed:28, mttr:"6.8d" },
+    items:[
+      { code:"F-MB-2605-02",  title:"液冷板钎焊缝渗漏",     type:"客诉失效", sev:"A", date:"2026-05-18", root:"焊接气孔率超标", status:"对策验证" },
+      { code:"F-MB-2604-11",  title:"绝缘电阻 Riso 下降",    type:"测试失效", sev:"A", date:"2026-04-27", root:"密封圈受热溶胀", status:"已关闭" },
+      { code:"F-MB-2604-03",  title:"Pack 壳体焊缝微裂纹",   type:"测试失效", sev:"B", date:"2026-04-15", root:"激光功率波动",   status:"已关闭" },
+    ]
+  },
+  {
+    oem:"Volkswagen", region:"DE", color:"#5bd0a0",
+    platform:"SSP · Unified Cell",
+    stats:{ cases:38, open:5, closed:33, mttr:"5.9d" },
+    items:[
+      { code:"F-VW-2605-04", title:"CMU 通讯丢失 (CAN 总线)", type:"客诉失效", sev:"A", date:"2026-05-09", root:"终端电阻虚焊",  status:"对策验证" },
+      { code:"F-VW-2604-07", title:"-15℃ 内阻异常上扬",      type:"测试失效", sev:"B", date:"2026-04-22", root:"SEI 膜形成异常", status:"分析中" },
+      { code:"F-VW-2603-12", title:"连接片螺栓预紧扭矩衰减",  type:"产线失效", sev:"B", date:"2026-03-30", root:"防松胶涂覆缺失", status:"已关闭" },
+    ]
+  },
+  {
+    oem:"Stellantis", region:"NL/IT", color:"#e08a52",
+    platform:"STLA Large / Medium",
+    stats:{ cases:27, open:4, closed:23, mttr:"8.1d" },
+    items:[
+      { code:"F-STL-2605-01", title:"热失控向相邻模组扩散异常", type:"测试失效", sev:"A", date:"2026-05-20", root:"防火隔板压实密度偏低", status:"分析中" },
+      { code:"F-STL-2604-09", title:"主回路保险丝误动作",     type:"客诉失效", sev:"B", date:"2026-04-18", root:"分断电流参数选型偏小",  status:"已关闭" },
+      { code:"F-STL-2603-06", title:"Busbar 激光焊虚焊",      type:"产线失效", sev:"B", date:"2026-03-25", root:"夹具间隙公差超标",     status:"已关闭" },
+    ]
+  },
+  {
+    oem:"Renault", region:"FR", color:"#ffd166",
+    platform:"AmpR Medium · R5/Mégane",
+    stats:{ cases:19, open:2, closed:17, mttr:"5.4d" },
+    items:[
+      { code:"F-RNT-2605-03", title:"电芯析锂导致容量跳水", type:"客诉失效", sev:"A", date:"2026-05-11", root:"快充策略低温阶段功率过高", status:"对策验证" },
+      { code:"F-RNT-2604-02", title:"Pack 密封圈高温老化",  type:"测试失效", sev:"B", date:"2026-04-08", root:"EPDM 配方耐温不足",       status:"已关闭" },
+    ]
+  },
+  {
+    oem:"Volvo", region:"SE", color:"#7ec8ff",
+    platform:"SPA2 · EX90",
+    stats:{ cases:22, open:1, closed:21, mttr:"6.0d" },
+    items:[
+      { code:"F-VOL-2605-02", title:"SOH 6 个月衰减 >4%",     type:"客诉失效", sev:"A", date:"2026-05-14", root:"日历老化模型偏差",    status:"分析中" },
+      { code:"F-VOL-2604-05", title:"加热膜局部短路烧蚀",     type:"测试失效", sev:"A", date:"2026-04-25", root:"PI 膜针孔缺陷",      status:"已关闭" },
+      { code:"F-VOL-2603-03", title:"压力释放阀非正常开启",   type:"测试失效", sev:"B", date:"2026-03-12", root:"开启压力公差带偏窄",  status:"已关闭" },
+    ]
+  },
+  {
+    oem:"Ford", region:"US", color:"#7aa8ff",
+    platform:"Project T3 / Skunkworks",
+    stats:{ cases:16, open:2, closed:14, mttr:"7.5d" },
+    items:[
+      { code:"F-FRD-2605-01", title:"高压继电器触点粘连",   type:"客诉失效", sev:"A", date:"2026-05-07", root:"预充电阻容差与时序",  status:"对策验证" },
+      { code:"F-FRD-2604-04", title:"模组端板冷热冲击变形", type:"测试失效", sev:"B", date:"2026-04-13", root:"PA66+GF30 收缩率",   status:"已关闭" },
+    ]
+  },
+];
+
+
+/* ---------- customer requirements: overseas OEM projects ---------- */
+
+const CUSTOMER_PROJECTS = [
+  { id:"PRJ-2025-014", oem:"BMW",        proj:"Gen6 800V 圆柱电池包", phase:"B-Sample", sop:"2027-Q2", owner:"Schmidt / 陈衡",
+    files:[
+      "BMW_Gen6_性能需求规格书_RFQ_V2.1.docx",
+      "BMW_Gen6_系统安全 FuSa 需求 ASIL-D.pdf",
+      "BMW_Gen6_包体机械接口图_3D-step.zip",
+      "BMW_Gen6_快充曲线目标 (3C-15-80).xlsx",
+    ], rfqDate:"2025-09-12", lastReply:"2026-05-18", deltas:3 },
+
+  { id:"PRJ-2025-021", oem:"Mercedes-Benz", proj:"MMA 下沉电池包模块化", phase:"A-Sample", sop:"2027-Q4", owner:"Becker / 林涛",
+    files:[
+      "MB_MMA_系统需求规格 SSTS_V1.4.pdf",
+      "MB_MMA_整车碰撞工况输入.xlsm",
+      "MB_MMA_热管理 -30~55℃ 边界条件.docx",
+      "MB_MMA_OTA 升级与诊断 DoIP 规范.pdf",
+    ], rfqDate:"2025-10-04", lastReply:"2026-05-22", deltas:5 },
+
+  { id:"PRJ-2025-009", oem:"Volkswagen", proj:"SSP Unified Cell 平台 Pack", phase:"C-Sample", sop:"2026-Q4", owner:"Müller / Michael",
+    files:[
+      "VW_SSP_统一电芯接口规范 V3.0.pdf",
+      "VW_SSP_BMS 通讯矩阵 CAN-FD.dbc",
+      "VW_SSP_功能安全概念 FSC.docx",
+      "VW_SSP_耐振 ISO16750-3 II 类.pdf",
+    ], rfqDate:"2025-05-18", lastReply:"2026-05-20", deltas:2 },
+
+  { id:"PRJ-2026-003", oem:"Stellantis", proj:"STLA Large 长续航 Pack", phase:"RFQ-Lock", sop:"2028-Q1", owner:"Rossi / 张子涵",
+    files:[
+      "STLA_Large_RFQ 技术问询单_V1.docx",
+      "STLA_Large_目标成本与本地化条款.xlsx",
+      "STLA_Large_NCAP 与 GB38031 双标合规要求.pdf",
+    ], rfqDate:"2026-02-11", lastReply:"2026-05-17", deltas:1 },
+
+  { id:"PRJ-2025-027", oem:"Renault",    proj:"AmpR Medium R5/Mégane Pack", phase:"PPAP", sop:"2026-Q3", owner:"Dubois / 周延",
+    files:[
+      "Renault_AmpR_热管理需求书 V2.0.pdf",
+      "Renault_AmpR_快充 80kW 曲线协议.xlsx",
+      "Renault_AmpR_供应商质量手册 SQA.pdf",
+    ], rfqDate:"2025-07-22", lastReply:"2026-05-15", deltas:4 },
+
+  { id:"PRJ-2025-018", oem:"Volvo",      proj:"SPA2 平台 EX90 升级包", phase:"B-Sample", sop:"2027-Q1", owner:"Andersson / 高远",
+    files:[
+      "Volvo_SPA2_功能安全 FuSa 需求 V1.3.pdf",
+      "Volvo_SPA2_NVH 与振动包络.pdf",
+      "Volvo_SPA2_可持续材料占比目标 35%.docx",
+    ], rfqDate:"2025-08-30", lastReply:"2026-05-21", deltas:2 },
+
+  { id:"PRJ-2026-001", oem:"Ford",       proj:"Project T3 中型纯电平台 Pack", phase:"RFQ", sop:"2028-Q2", owner:"Davis / 何明轩",
+    files:[
+      "Ford_T3_Pack 机械接口 STEP+PDF.zip",
+      "Ford_T3_BMS 功能与诊断 UDS.pdf",
+      "Ford_T3_本地化生产条款 IRA-Compliant.docx",
+    ], rfqDate:"2026-01-09", lastReply:"2026-05-19", deltas:6 },
+
+  { id:"PRJ-2025-031", oem:"GM",         proj:"Ultium Gen2 高镍方形包", phase:"C-Sample", sop:"2026-Q4", owner:"Garcia / 李雪",
+    files:[
+      "GM_Ultium_Gen2_BMS 功能需求 V2.2.pdf",
+      "GM_Ultium_Gen2_电芯热失控 GB38031 验证矩阵.xlsx",
+      "GM_Ultium_Gen2_高压互锁 HVIL 时序.pdf",
+    ], rfqDate:"2025-11-05", lastReply:"2026-05-23", deltas:3 },
+
+  { id:"PRJ-2025-024", oem:"Hyundai",    proj:"eM Platform 通用电池包", phase:"B-Sample", sop:"2027-Q1", owner:"Kim / 苏南",
+    files:[
+      "Hyundai_eM_通讯矩阵 CAN-FD V1.2.dbc",
+      "Hyundai_eM_快充 350kW 曲线与降额策略.xlsx",
+      "Hyundai_eM_整车级 EMC CISPR25.pdf",
+    ], rfqDate:"2025-09-28", lastReply:"2026-05-16", deltas:2 },
+
+  { id:"PRJ-2026-005", oem:"Lucid",      proj:"Gravity 900V 高电压 Pack", phase:"A-Sample", sop:"2027-Q3", owner:"Patel / 顾辰",
+    files:[
+      "Lucid_Gravity_900V 系统拓扑与拉伸目标.pdf",
+      "Lucid_Gravity_快充 350kW 曲线 (10-80% 12min).xlsx",
+      "Lucid_Gravity_整包绝缘耐压 5kV.pdf",
+    ], rfqDate:"2026-03-02", lastReply:"2026-05-22", deltas:1 },
+
+  { id:"PRJ-2025-029", oem:"Rivian",     proj:"R2 中型 SUV LFP 大模组", phase:"RFQ-Lock", sop:"2027-Q4", owner:"Brown / 黄宇",
+    files:[
+      "Rivian_R2_Pack 振动 ISO16750 + 自定义谱.pdf",
+      "Rivian_R2_LFP 大模组 BMS 均衡策略.docx",
+      "Rivian_R2_本地化 (IRA 50%/80%) 路径.xlsx",
+    ], rfqDate:"2025-12-12", lastReply:"2026-05-14", deltas:2 },
+
+  { id:"PRJ-2025-033", oem:"Polestar",   proj:"Polestar 5 高性能 Pack", phase:"B-Sample", sop:"2027-Q2", owner:"Lindqvist / 韩冰",
+    files:[
+      "Polestar_5_Pack 轻量化目标 -8.5kg.docx",
+      "Polestar_5_赛道工况持续功率包络.xlsx",
+      "Polestar_5_可回收材料 RCS 报告模板.pdf",
+    ], rfqDate:"2025-10-19", lastReply:"2026-05-18", deltas:3 },
+];
+
+
+/* ---------- mock canned answers for the embedded chat ---------- */
+
+const PRESET_QUESTIONS = {
+  process: [
+    "PPAP 第3级提交需要哪些资料？",
+    "ECN 工程变更从发起到关闭的标准节拍是多少？",
+    "首件 FAI 失败后的反馈与升级路径？",
+    "8D 报告 D4 根因分析有哪些常用工具？",
+  ],
+  failure: [
+    "BMW Gen6 HVIL 异常断开历史案例有哪些？",
+    "VW SSP CMU 通讯丢失常见根因 Top3？",
+    "Stellantis 热失控扩散类失效如何排查防火隔板？",
+    "近 30 天 A 类客诉失效 Top5？",
+  ],
+  customer: [
+    "BMW Gen6 最新 RFQ 增量需求点有哪些？",
+    "Stellantis STLA Large 的目标成本条款是？",
+    "Ford T3 项目 IRA 本地化要求拆解到哪几条？",
+    "本月有哪些客户回信，分别变更了什么？",
+  ],
+};
+
+const CANNED_ANSWERS = {
+  // process
+  "PPAP 第3级提交需要哪些资料？": {
+    answer:
+`第 3 级 PPAP 通常需要提交以下 18 项资料（基于 AIAG 第 4 版，结合我司 PPAP V3.2）：
+
+1. 设计记录 (Design Records) — 客户图纸最新版本 + 我司转译图
+2. 工程变更文件 (ECN / Authorized Change Documents)
+3. 客户工程批准（如客户要求）
+4. DFMEA (设计 FMEA)
+5. 过程流程图 (Process Flow Diagram)
+6. PFMEA (过程 FMEA)
+7. 控制计划 (Control Plan)
+8. MSA 测量系统分析报告
+9. 全尺寸检测报告 (Dimensional Results)
+10. 材料/性能测试报告
+11. 初始过程能力研究 (Cpk ≥ 1.67)
+12. 合格的实验室文件 (CNAS / 客户授权)
+13. 外观批准报告 AAR（如适用）
+14. 样件 (Sample Product) + 标识
+15. 主样件 (Master Sample)
+16. 检具清单 (Checking Aids)
+17. 客户特殊要求合规记录
+18. PSW 零件提交保证书`,
+    sources:[
+      { doc:"SC-001 · 动力电池PPAP提交流程 V3.2", section:"§4.2 提交等级矩阵" },
+      { doc:"SC-017 · 控制计划编制规范 V2.0", section:"§3 Phase-III" },
+      { doc:"SC-019 · MSA测量系统分析指南 V1.1", section:"§2.1" },
+    ],
+  },
+  "ECN 工程变更从发起到关闭的标准节拍是多少？": {
+    answer:
+`标准节拍 (基于 SC-004 · ECN V2.3)：
+
+• 影响评估 CCB — 3 工作日
+• 客户通知 (PCN) — 5 工作日
+• 试制验证 — 10 工作日 (含 DV/PV 抽样)
+• 文件升版与培训 — 3 工作日
+• 量产首件 FAI 切换 — 2 工作日
+
+合计目标 ≤ 23 工作日；A 类高压安全相关变更需走 SC-023 加严流程。`,
+    sources:[
+      { doc:"SC-004 · 工程变更ECN处理流程 V2.3", section:"§5 节拍标准" },
+      { doc:"SC-013 · 首件检验FAI流程 V2.0", section:"§4 变更场景切换" },
+    ],
+  },
+  // failure
+  "BMW Gen6 HVIL 异常断开历史案例有哪些？": {
+    answer:
+`过去 6 个月 BMW Gen6 与 HVIL 相关案例 4 起，根因 3 类：
+
+A. 连接器卡扣应力松弛 (F-BMW-2604-01) — 已关闭，对策：卡扣几何 + 二次锁
+B. 线束装配压痕导致 pin 弯曲 (F-BMW-2601-07) — 已关闭，对策：工装顶针圆角
+C. 振动后端子端面氧化 (F-BMW-2512-04) — 已关闭，对策：镀层 1.5→2.5μm
+
+当前在跟：F-BMW-2604-02 (模组膨胀力超限) 与 HVIL 间接相关，端板变形可能触发互锁回路接触电阻上升，建议联动复测。`,
+    sources:[
+      { doc:"失效库 · BMW 客户簇", section:"近 180 天 A 类" },
+      { doc:"SC-010 · 8D 报告模板 V3.1", section:"D4 鱼骨图模板" },
+    ],
+  },
+  "VW SSP CMU 通讯丢失常见根因 Top3？": {
+    answer:
+`基于 VW 客户簇 12 起 CMU 通讯丢失案例（2025-11 至今）：
+
+① 终端电阻虚焊 — 占比 42%，典型案例 F-VW-2605-04
+② CAN 收发器 ESD 损伤 — 占比 25%，多见于产线高压测试工位
+③ 线束屏蔽层接地不良 — 占比 17%，与 Pack 壳体喷涂厚度相关
+
+建议对策：升级产线 ICT 测试覆盖、收发器加 TVS、屏蔽搭接电阻 100% 抽检。`,
+    sources:[
+      { doc:"失效库 · VW 客户簇", section:"CMU 主题聚类" },
+      { doc:"SC-008 · SPC 监控方案 V1.5", section:"§6 关键工序" },
+    ],
+  },
+  // customer
+  "BMW Gen6 最新 RFQ 增量需求点有哪些？": {
+    answer:
+`相对上一版 (V2.0 → V2.1) 的 3 处增量：
+
+▲ §4.3.2 快充曲线 — 3C 区间由 15→80% 加严到 12 min，且 -10℃ 仍需保持 2C
+▲ §6.1   碰撞工况 — 新增 50km/h 侧柱碰输入，需提交 LS-DYNA 仿真包
+▲ §8.2.1 可持续 — 再生镍最低占比 25%，需 IRMA 第三方认证
+
+负责人 Schmidt 已邮件确认 (2026-05-18)，需我方在 5 周内反馈技术应答与成本影响。`,
+    sources:[
+      { doc:"PRJ-2025-014 · BMW Gen6 性能需求规格书 V2.1", section:"§4.3 / §6.1 / §8.2" },
+      { doc:"内部记录 · 项目周会 W21", section:"客户输入" },
+    ],
+  },
+  "Ford T3 项目 IRA 本地化要求拆解到哪几条？": {
+    answer:
+`Ford T3 IRA 本地化拆解 (基于 PRJ-2026-001 RFQ 与 2024 IRA 终稿)：
+
+① 关键矿物 (Critical Minerals) — 2027 SOP 时 ≥ 60% 来自 US/FTA 国
+② 电池组件 (Components) — 2027 SOP 时 ≥ 70% 在北美制造或装配
+③ FEOC 排除 — 关键矿物供应链不得涉及外国受关注实体名单
+④ 可追溯 — 提交矿物 → 电芯 → Pack 的全链路追溯包（季度更新）
+⑤ 审计 — 客户保留每年 2 次现场审计权
+
+我方建议路径：墨西哥模组装配 + 美国 Pack 总成，2027 达标 72% 组件分。`,
+    sources:[
+      { doc:"PRJ-2026-001 · Ford T3 本地化生产条款 IRA-Compliant", section:"§2 / §3 / §5" },
+      { doc:"战略 · 北美布局简报", section:"v3" },
+    ],
+  },
+};
+
+/* default fallback when question is not in canned set */
+const FALLBACK_ANSWER = (q, tabKind) => ({
+  answer:
+`我已在「${tabKind}」知识库中检索关键字「${q}」，命中 ${3 + Math.floor(Math.random()*5)} 条相关文档。
+
+要点摘录：
+
+• 优先参考最新版控制文件与对应案例库聚类结果
+• 涉及高压/安全的子项请同步走 SC-023 加严流程
+• 如需更精确的答案，可以补充：客户、车型平台、失效代码或文档编号
+
+需要我把检索到的文档清单整理成回执邮件吗？`,
+  sources:[
+    { doc:"检索结果 · Top 3", section:"基于向量召回 + BM25 重排" },
+    { doc:"用户上下文", section:"当前 Tab = "+tabKind },
+  ],
+});
+
+window.PROCESS_DOCS    = PROCESS_DOCS;
+window.PROCESS_CATS    = PROCESS_CATS;
+window.FAILURE_GROUPS  = FAILURE_GROUPS;
+window.CUSTOMER_PROJECTS = CUSTOMER_PROJECTS;
+window.PRESET_QUESTIONS = PRESET_QUESTIONS;
+window.CANNED_ANSWERS   = CANNED_ANSWERS;
+window.FALLBACK_ANSWER  = FALLBACK_ANSWER;
+
+</script>
+
+<!-- ========== theme.jsx  —  Theme palettes (accent color + density) ========== -->
+<script type="text/babel" data-source="theme.jsx">
+/* ---------- Theme palettes + light/dark + density ---------- */
+
+const PALETTES = {
+  "electric-blue": {
+    label:"电光蓝",
+    swatch:["#5b8cff","#7aa8ff","#1b2a52"],
+    dark:{
+      "--accent":"#5b8cff", "--accent-2":"#7aa8ff", "--accent-soft":"#1b2a52",
+      "--glow-1":"rgba(91,140,255,.10)", "--glow-2":"rgba(91,140,255,.06)",
+    },
+  },
+  "mint": {
+    label:"薄荷绿",
+    swatch:["#57c79a","#7ad7b3","#1a3a2c"],
+    dark:{
+      "--accent":"#57c79a", "--accent-2":"#7ad7b3", "--accent-soft":"#143028",
+      "--glow-1":"rgba(87,199,154,.10)", "--glow-2":"rgba(87,199,154,.06)",
+    },
+  },
+  "amber": {
+    label:"工程橙",
+    swatch:["#e5a25a","#f0b870","#3a2614"],
+    dark:{
+      "--accent":"#e5a25a", "--accent-2":"#f0b870", "--accent-soft":"#3a2614",
+      "--glow-1":"rgba(229,162,90,.10)", "--glow-2":"rgba(229,162,90,.06)",
+    },
+  },
+  "violet": {
+    label:"赛博紫",
+    swatch:["#a78bff","#b9a1ff","#241a45"],
+    dark:{
+      "--accent":"#a78bff", "--accent-2":"#b9a1ff", "--accent-soft":"#241a45",
+      "--glow-1":"rgba(167,139,255,.10)", "--glow-2":"rgba(167,139,255,.06)",
+    },
+  },
+  "coral": {
+    label:"信号红",
+    swatch:["#e07a7a","#f08e8e","#3a1a1d"],
+    dark:{
+      "--accent":"#e07a7a", "--accent-2":"#f08e8e", "--accent-soft":"#3a1a1d",
+      "--glow-1":"rgba(224,122,122,.10)", "--glow-2":"rgba(224,122,122,.06)",
+    },
+  },
+};
+
+const MODES = {
+  dark:{
+    "--bg":"#0b0f17", "--bg-1":"#0f1422",
+    "--surface":"#131a2b", "--surface-2":"#182135", "--surface-3":"#1f2942",
+    "--line":"#243049", "--line-2":"#2c3a58",
+    "--ink":"#e9edf6", "--ink-2":"#b9c2d6", "--ink-3":"#7e8aa6", "--ink-4":"#54607c",
+    "--ok":"#57c79a", "--warn":"#e5b061", "--danger":"#e07a7a",
+  },
+  light:{
+    "--bg":"#f5f7fb", "--bg-1":"#eef1f7",
+    "--surface":"#ffffff", "--surface-2":"#f4f7fc", "--surface-3":"#e9eef7",
+    "--line":"#dde3ee", "--line-2":"#c8d1e0",
+    "--ink":"#0e1626", "--ink-2":"#33405a", "--ink-3":"#647190", "--ink-4":"#8a96b0",
+    "--ok":"#2f9a73", "--warn":"#b3801d", "--danger":"#c44a4a",
+  },
+};
+
+const DENSITIES = {
+  comfortable:{ "--density-pad":"14px", "--density-gap":"12px" },
+  compact:    { "--density-pad":"10px", "--density-gap":"8px"  },
+};
+
+function applyTheme({ accent, mode, density }){
+  const root = document.documentElement;
+  const palette = PALETTES[accent] || PALETTES["electric-blue"];
+  const accentVars = palette.dark; // dark-only for now; light removed
+  const densityVars = DENSITIES[density] || DENSITIES.comfortable;
+
+  const all = { ...accentVars, ...densityVars };
+  Object.entries(all).forEach(([k,v]) => root.style.setProperty(k, v));
+}
+
+window.PALETTES = PALETTES;
+window.applyTheme = applyTheme;
+
+</script>
+
+<!-- ========== chat.jsx  —  Dify chat panel — real API streaming + mock fallback ========== -->
+<script type="text/babel" data-source="chat.jsx">
+/* ---------- Dify chat panel (embedded, mock responses) ---------- */
+
+const { useState, useEffect, useRef, useMemo } = React;
+
+function DifyIcon({size=18}){
+  // abstract spark/agent glyph (original, not a logo)
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <defs>
+        <linearGradient id="dg1" x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse">
+          <stop stopColor="#7aa8ff"/><stop offset="1" stopColor="#5b8cff"/>
+        </linearGradient>
+      </defs>
+      <path d="M12 2.5 L13.6 9 L20 10.6 L13.6 12.2 L12 18.6 L10.4 12.2 L4 10.6 L10.4 9 Z" fill="url(#dg1)"/>
+      <circle cx="18.5" cy="18.5" r="2.4" fill="#7aa8ff"/>
+    </svg>
+  );
+}
+
+function SourceChip({s}){
+  return (
+    <div style={chatStyles.sourceChip} title={s.doc}>
+      <span style={chatStyles.sourceDot}/>
+      <span style={chatStyles.sourceDoc}>{s.doc}</span>
+      <span style={chatStyles.sourceSec}>{s.section}</span>
+    </div>
+  );
+}
+
+function TypingDots(){
+  return (
+    <span style={chatStyles.typing}>
+      <span style={{...chatStyles.dot, animationDelay:"0s"}}/>
+      <span style={{...chatStyles.dot, animationDelay:".15s"}}/>
+      <span style={{...chatStyles.dot, animationDelay:".3s"}}/>
+    </span>
+  );
+}
+
+function ChatPanel({ kind, kindLabel, apiConfig }){
+  const greet = (kl) => `你好，我是「${kl}」智能体。我已加载该领域知识库，可以基于检索结果回答你的问题。试试下方推荐提问，或直接输入。`;
+  const [messages, setMessages] = useState(() => ([
+    { role:"agent", greeting:true, text: greet(kindLabel) }
+  ]));
+  const [input, setInput] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [convId, setConvId] = useState("");
+  const scrollRef = useRef(null);
+
+  const presets = PRESET_QUESTIONS[kind] || [];
+  const realMode = apiConfig?.useRealApi && apiConfig?.apiKey;
+
+  useEffect(()=>{
+    // reset when tab switches
+    setMessages([{ role:"agent", greeting:true, text: greet(kindLabel) }]);
+    setInput("");
+    setConvId("");
+  }, [kind, kindLabel]);
+
+  useEffect(()=>{
+    if(scrollRef.current){
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    }
+  },[messages, busy]);
+
+  async function callDify(q){
+    // Real Dify chat-messages API — streaming mode
+    // Docs: POST {baseUrl}/chat-messages   header: Authorization: Bearer {apiKey}
+    const url = (apiConfig.apiBaseUrl || "https://api.dify.ai/v1").replace(/\/$/, "") + "/chat-messages";
+    const body = {
+      inputs: { tab: kind, tab_label: kindLabel },
+      query: q,
+      response_mode: "streaming",
+      conversation_id: convId || "",
+      user: apiConfig.userId || "battery-platform-user",
+    };
+    const placeholderIdx = { current: -1 };
+    setMessages(m => {
+      const next = [...m, { role:"agent", text:"", streaming:true }];
+      placeholderIdx.current = next.length - 1;
+      return next;
+    });
+
+    try{
+      const res = await fetch(url, {
+        method:"POST",
+        headers:{
+          "Authorization": `Bearer ${apiConfig.apiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(body),
+      });
+      if(!res.ok || !res.body){
+        const errText = await res.text().catch(()=> "");
+        throw new Error(`HTTP ${res.status} ${errText.slice(0,200)}`);
+      }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder("utf-8");
+      let buf = "", accumulated = "", sources = [];
+      while(true){
+        const { done, value } = await reader.read();
+        if(done) break;
+        buf += decoder.decode(value, { stream:true });
+        const lines = buf.split(/\n\n/);
+        buf = lines.pop() || "";
+        for(const line of lines){
+          const m = line.match(/^data:\s*(.+)$/m);
+          if(!m) continue;
+          let evt;
+          try{ evt = JSON.parse(m[1]); }catch{ continue; }
+          if(evt.event === "message" && typeof evt.answer === "string"){
+            accumulated += evt.answer;
+          } else if(evt.event === "agent_message" && typeof evt.answer === "string"){
+            accumulated += evt.answer;
+          } else if(evt.event === "message_end"){
+            if(evt.conversation_id) setConvId(evt.conversation_id);
+            if(Array.isArray(evt.metadata?.retriever_resources)){
+              sources = evt.metadata.retriever_resources.slice(0, 4).map(r => ({
+                doc: r.document_name || r.dataset_name || "检索文档",
+                section: r.segment_position!=null ? `片段 #${r.segment_position}` : (r.score!=null ? `score ${r.score.toFixed(2)}` : ""),
+              }));
+            }
+          }
+          setMessages(prev => {
+            const copy = prev.slice();
+            copy[placeholderIdx.current] = { role:"agent", text: accumulated, streaming:true };
+            return copy;
+          });
+        }
+      }
+      setMessages(prev => {
+        const copy = prev.slice();
+        copy[placeholderIdx.current] = { role:"agent", text: accumulated, sources, streaming:false };
+        return copy;
+      });
+    }catch(err){
+      setMessages(prev => {
+        const copy = prev.slice();
+        copy[placeholderIdx.current] = {
+          role:"agent", error:true,
+          text: `调用 Dify API 失败：${err.message}\n\n请在右下 Tweaks 面板检查 apiKey / baseUrl，或关闭「接入真实 API」使用本地模拟响应。`,
+        };
+        return copy;
+      });
+    }
+  }
+
+  function ask(q){
+    if(!q || busy) return;
+    setMessages(m=>[...m, { role:"user", text:q }]);
+    setInput("");
+    setBusy(true);
+
+    if(realMode){
+      callDify(q).finally(()=> setBusy(false));
+    } else {
+      // mock mode
+      setTimeout(()=>{
+        const ans = CANNED_ANSWERS[q] || FALLBACK_ANSWER(q, kindLabel);
+        setMessages(m=>[...m, { role:"agent", text: ans.answer, sources: ans.sources }]);
+        setBusy(false);
+      }, 1100 + Math.random()*500);
+    }
+  }
+
+  return (
+    <aside style={chatStyles.panel}>
+      {/* header */}
+      <div style={chatStyles.header}>
+        <div style={chatStyles.headerLeft}>
+          <div style={chatStyles.avatar}>
+            <DifyIcon size={20}/>
+          </div>
+          <div>
+            <div style={chatStyles.headerTitle}>{kindLabel} · 智能体</div>
+            <div style={chatStyles.headerSub}>
+              <span style={chatStyles.live}/>
+              <span>Dify · 已接入　·　retrieval-augmented</span>
+            </div>
+          </div>
+        </div>
+        <div style={chatStyles.endpoint} title="Dify API endpoint">
+          <span className="mono" style={{fontFamily:"JetBrains Mono"}}>
+            {realMode ? "LIVE　·　POST /v1/chat-messages" : "MOCK　·　本地模拟响应"}
+          </span>
+        </div>
+      </div>
+
+      {/* messages */}
+      <div style={chatStyles.body} ref={scrollRef}>
+        {messages.map((m,i)=>(
+          <Message key={i} m={m}/>
+        ))}
+        {busy && (
+          <div style={chatStyles.row}>
+            <div style={chatStyles.bubbleAgent}>
+              <div style={chatStyles.bubbleMeta}>
+                <DifyIcon size={12}/> 智能体正在检索知识库…
+              </div>
+              <TypingDots/>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* presets */}
+      <div style={chatStyles.presets}>
+        <div style={chatStyles.presetsLabel}>推荐提问</div>
+        <div style={chatStyles.presetsRow}>
+          {presets.map(p=>(
+            <button key={p} style={chatStyles.presetBtn} onClick={()=>ask(p)} disabled={busy}>
+              {p}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* input */}
+      <form style={chatStyles.inputBar} onSubmit={e=>{e.preventDefault(); ask(input.trim());}}>
+        <textarea
+          rows={1}
+          value={input}
+          onChange={e=>setInput(e.target.value)}
+          onKeyDown={e=>{
+            if(e.key==="Enter" && !e.shiftKey){ e.preventDefault(); ask(input.trim()); }
+          }}
+          placeholder={`向「${kindLabel}」智能体提问…  ⏎ 发送   ⇧⏎ 换行`}
+          style={chatStyles.textarea}
+        />
+        <button
+          type="submit"
+          style={{...chatStyles.sendBtn, opacity: input.trim()&&!busy ? 1 : .45}}
+          disabled={!input.trim() || busy}
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+            <path d="M3 12 L21 4 L13 21 L11 13 L3 12 Z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round"/>
+          </svg>
+          <span>发送</span>
+        </button>
+      </form>
+
+      <div style={chatStyles.footer}>
+        <span>会话仅供检索辅助，最终判断以受控文件为准</span>
+        <span className="mono">conversation_id · {convId ? convId.slice(0,8) : "————————"}</span>
+      </div>
+    </aside>
+  );
+}
+
+function Message({m}){
+  if(m.role==="user"){
+    return (
+      <div style={{...chatStyles.row, justifyContent:"flex-end"}}>
+        <div style={chatStyles.bubbleUser}>{m.text}</div>
+      </div>
+    );
+  }
+  return (
+    <div style={chatStyles.row}>
+      <div style={{...chatStyles.bubbleAgent, ...(m.error ? chatStyles.bubbleError : {})}}>
+        <div style={chatStyles.bubbleMeta}>
+          <DifyIcon size={12}/> {m.error ? "调用异常" : "智能体回复"}
+          {m.greeting && <span style={chatStyles.greetTag}>欢迎</span>}
+          {m.streaming && <span style={chatStyles.streamTag}>streaming</span>}
+        </div>
+        <div style={chatStyles.bubbleText}>{m.text}{m.streaming && <span style={chatStyles.caret}>▊</span>}</div>
+        {m.sources && (
+          <div style={chatStyles.sources}>
+            <div style={chatStyles.sourcesLabel}>引用来源 · {m.sources.length}</div>
+            <div style={chatStyles.sourcesList}>
+              {m.sources.map((s,i)=><SourceChip key={i} s={s}/>)}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const chatStyles = {
+  panel:{
+    width:380, flex:"0 0 380px",
+    background:"linear-gradient(180deg, rgba(248,250,253,.85), rgba(255,255,255,.85))",
+    border:"1px solid var(--line)",
+    borderRadius:"var(--r-lg)",
+    backdropFilter:"blur(10px)",
+    display:"flex", flexDirection:"column",
+    height:"calc(100vh - 124px)",
+    position:"sticky", top:80,
+    overflow:"hidden",
+    boxShadow:"var(--shadow)",
+  },
+  header:{
+    padding:"14px 16px",
+    borderBottom:"1px solid var(--line)",
+    background:"linear-gradient(180deg, rgba(91,140,255,.08), transparent)",
+    display:"flex", flexDirection:"column", gap:10,
+  },
+  headerLeft:{ display:"flex", alignItems:"center", gap:12 },
+  avatar:{
+    width:36, height:36, borderRadius:10,
+    background:"linear-gradient(135deg, rgba(91,140,255,.25), rgba(91,140,255,.05))",
+    border:"1px solid rgba(91,140,255,.35)",
+    display:"flex", alignItems:"center", justifyContent:"center",
+  },
+  headerTitle:{ fontSize:14, fontWeight:600, letterSpacing:".02em" },
+  headerSub:{ fontSize:11, color:"var(--ink-3)", display:"flex", alignItems:"center", gap:8, marginTop:2 },
+  live:{ width:6, height:6, borderRadius:6, background:"var(--ok)", boxShadow:"0 0 8px var(--ok)", display:"inline-block" },
+  endpoint:{
+    fontSize:10.5, color:"var(--ink-3)",
+    background:"rgba(15,22,38,.04)", padding:"4px 8px",
+    borderRadius:6, border:"1px solid var(--line)",
+    alignSelf:"flex-start",
+  },
+
+  body:{ flex:1, overflowY:"auto", padding:"16px", display:"flex", flexDirection:"column", gap:12 },
+  row:{ display:"flex" },
+
+  bubbleAgent:{
+    maxWidth:"94%",
+    background:"rgba(255,255,255,.7)",
+    border:"1px solid var(--line)",
+    borderRadius:"4px 14px 14px 14px",
+    padding:"12px 14px",
+    fontSize:12.5, lineHeight:1.65,
+    color:"var(--ink-2)",
+  },
+  bubbleError:{
+    background:"rgba(224,122,122,.08)",
+    border:"1px solid rgba(224,122,122,.35)",
+    color:"#f3b3b3",
+  },
+  streamTag:{ marginLeft:"auto", fontSize:9.5, padding:"2px 6px", border:"1px solid var(--line)", borderRadius:4, color:"var(--accent-2)", fontFamily:"JetBrains Mono,monospace" },
+  caret:{ display:"inline-block", marginLeft:2, color:"var(--accent-2)", animation:"chatBlink 1s steps(2) infinite" },
+  bubbleUser:{
+    maxWidth:"86%",
+    background:"linear-gradient(135deg, rgba(91,140,255,.22), rgba(91,140,255,.12))",
+    border:"1px solid rgba(91,140,255,.35)",
+    borderRadius:"14px 4px 14px 14px",
+    padding:"10px 14px",
+    fontSize:13, lineHeight:1.55,
+    color:"var(--ink)",
+  },
+  bubbleMeta:{ fontSize:10.5, color:"var(--ink-3)", display:"flex", alignItems:"center", gap:6, marginBottom:6, textTransform:"uppercase", letterSpacing:".06em" },
+  greetTag:{ marginLeft:"auto", fontSize:9.5, padding:"2px 6px", border:"1px solid var(--line)", borderRadius:4, color:"var(--accent-2)" },
+  bubbleText:{ whiteSpace:"pre-wrap", color:"var(--ink)" },
+
+  sources:{ marginTop:10, paddingTop:10, borderTop:"1px dashed var(--line-2)" },
+  sourcesLabel:{ fontSize:10, color:"var(--ink-3)", letterSpacing:".08em", textTransform:"uppercase", marginBottom:6 },
+  sourcesList:{ display:"flex", flexDirection:"column", gap:5 },
+  sourceChip:{
+    display:"grid", gridTemplateColumns:"6px 1fr auto", gap:8, alignItems:"center",
+    padding:"6px 8px", borderRadius:6,
+    background:"rgba(91,140,255,.06)",
+    border:"1px solid rgba(91,140,255,.18)",
+    fontSize:11,
+  },
+  sourceDot:{ width:6, height:6, borderRadius:6, background:"var(--accent-2)" },
+  sourceDoc:{ color:"var(--ink)", overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap" },
+  sourceSec:{ color:"var(--ink-3)", fontSize:10 },
+
+  typing:{ display:"inline-flex", gap:4, marginTop:4 },
+  dot:{ width:6, height:6, borderRadius:6, background:"var(--accent-2)", display:"inline-block", animation:"chatDot 1s infinite ease-in-out" },
+
+  presets:{ padding:"10px 14px", borderTop:"1px solid var(--line)" },
+  presetsLabel:{ fontSize:10, color:"var(--ink-3)", letterSpacing:".1em", textTransform:"uppercase", marginBottom:8 },
+  presetsRow:{ display:"flex", flexWrap:"wrap", gap:6 },
+  presetBtn:{
+    fontSize:11.5, padding:"6px 10px", borderRadius:999,
+    background:"rgba(91,140,255,.06)",
+    border:"1px solid rgba(91,140,255,.2)",
+    color:"var(--ink-2)",
+    transition:"all .15s",
+  },
+
+  inputBar:{
+    padding:"10px 12px", borderTop:"1px solid var(--line)",
+    display:"flex", gap:8, alignItems:"flex-end",
+    background:"rgba(15,22,38,.035)",
+  },
+  textarea:{
+    flex:1, resize:"none", maxHeight:120, minHeight:36,
+    background:"transparent", border:"none", outline:"none",
+    color:"var(--ink)", fontSize:13, lineHeight:1.5, padding:"8px 10px",
+  },
+  sendBtn:{
+    display:"flex", alignItems:"center", gap:6,
+    padding:"8px 14px", borderRadius:8,
+    background:"linear-gradient(135deg, #5b8cff, #4a78e8)",
+    color:"#fff", fontSize:12, fontWeight:600,
+    boxShadow:"0 4px 14px -4px rgba(91,140,255,.6)",
+  },
+  footer:{
+    padding:"8px 14px",
+    fontSize:10, color:"var(--ink-4)",
+    display:"flex", justifyContent:"space-between", alignItems:"center",
+    borderTop:"1px solid var(--line)",
+    background:"rgba(15,22,38,.025)",
+  },
+};
+
+// inject keyframes once
+if(!document.getElementById("chat-kf")){
+  const s=document.createElement("style"); s.id="chat-kf";
+  s.textContent = `@keyframes chatDot{0%,80%,100%{opacity:.25;transform:translateY(0)}40%{opacity:1;transform:translateY(-3px)}} @keyframes chatBlink{0%,100%{opacity:.2}50%{opacity:1}}`;
+  document.head.appendChild(s);
+}
+
+window.ChatPanel = ChatPanel;
+
+</script>
+
+<!-- ========== process.jsx  —  Tab 1 — SC 流程助手 ========== -->
+<script type="text/babel" data-source="process.jsx">
+/* ---------- Tab 1: SC 流程助手 ---------- */
+
+function ProcessTab(){
+  const [activeCat, setActiveCat] = React.useState("全部");
+  const [query, setQuery] = React.useState("");
+
+  const cats = ["全部", ...PROCESS_CATS];
+
+  const counts = React.useMemo(()=>{
+    const m = {};
+    PROCESS_DOCS.forEach(d => m[d.cat] = (m[d.cat]||0)+1);
+    return m;
+  },[]);
+
+  const filtered = PROCESS_DOCS.filter(d => {
+    if(activeCat!=="全部" && d.cat!==activeCat) return false;
+    if(query && !(d.name.includes(query) || d.tags.join(" ").includes(query) || d.id.includes(query))) return false;
+    return true;
+  });
+
+  return (
+    <div style={procStyles.wrap}>
+
+      {/* header / stats strip */}
+      <header style={procStyles.head}>
+        <div>
+          <div style={procStyles.eyebrow}>SC PROCESS · KNOWLEDGE BASE</div>
+          <h1 style={procStyles.h1}>SC 流程助手 <span style={procStyles.h1Sub}>· 体系文件与作业流程检索</span></h1>
+          <p style={procStyles.lede}>
+            收录 <b style={{color:"var(--ink)"}}>{PROCESS_DOCS.length}</b> 份受控文件，覆盖
+            <b style={{color:"var(--ink)"}}> {PROCESS_CATS.length} </b>个流程域。智能体已建立向量索引，可按条款 / 关键字 / 文档号检索并溯源。
+          </p>
+        </div>
+        <div style={procStyles.statRow}>
+          <Stat label="受控文件" value={PROCESS_DOCS.length} unit="份"/>
+          <Stat label="流程域" value={PROCESS_CATS.length} unit="类"/>
+          <Stat label="近 30 天更新" value={9} unit="份" tone="accent"/>
+          <Stat label="平均检索命中" value={"94"} unit="%" tone="ok"/>
+        </div>
+      </header>
+
+      {/* search + category chips */}
+      <div style={procStyles.controls}>
+        <div style={procStyles.search}>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
+            <circle cx="11" cy="11" r="7" stroke="currentColor" strokeWidth="2"/>
+            <path d="m20 20-3.5-3.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/>
+          </svg>
+          <input
+            value={query} onChange={e=>setQuery(e.target.value)}
+            placeholder="搜索文档号 / 名称 / 标签，例：PPAP、SC-008、变更"
+            style={procStyles.searchInput}
+          />
+        </div>
+        <div style={procStyles.chips}>
+          {cats.map(c=>(
+            <button key={c}
+              onClick={()=>setActiveCat(c)}
+              style={{
+                ...procStyles.chip,
+                ...(activeCat===c ? procStyles.chipActive : {})
+              }}>
+              {c}
+              <span style={procStyles.chipCount}>{c==="全部" ? PROCESS_DOCS.length : (counts[c]||0)}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* grid */}
+      <div style={procStyles.grid}>
+        {filtered.map(d => <DocCard key={d.id} d={d}/>)}
+        {filtered.length===0 && (
+          <div style={procStyles.empty}>未找到匹配文档 · 试试其他关键字</div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Stat({label,value,unit,tone}){
+  const color = tone==="accent" ? "var(--accent-2)" : tone==="ok" ? "var(--ok)" : "var(--ink)";
+  return (
+    <div style={procStyles.stat}>
+      <div style={procStyles.statLabel}>{label}</div>
+      <div style={{...procStyles.statValue, color}}>
+        {value}<span style={procStyles.statUnit}>{unit}</span>
+      </div>
+    </div>
+  );
+}
+
+function DocIcon({cat}){
+  // monochrome stamped glyph based on category
+  const map = {
+    "质量体系":"§", "变更管理":"↻", "质量异常":"!", "供应链":"⇌",
+    "来料检验":"◐", "过程控制":"≡", "量产准入":"▣", "售后服务":"⌖",
+    "风险管理":"⚐", "出货物流":"▤", "EHS安全":"⌬", "研发管理":"◈"
+  };
+  return <span style={procStyles.docGlyph}>{map[cat]||"·"}</span>;
+}
+
+function DocCard({d}){
+  return (
+    <article style={procStyles.card}>
+      <div style={procStyles.cardTop}>
+        <DocIcon cat={d.cat}/>
+        <div style={procStyles.cardVer} className="mono">{d.ver}</div>
+      </div>
+      <div style={procStyles.cardId} className="mono">{d.id}</div>
+      <div style={procStyles.cardName}>{d.name}</div>
+      <div style={procStyles.cardTags}>
+        {d.tags.map(t=> <span key={t} style={procStyles.tag}>{t}</span> )}
+      </div>
+      <div style={procStyles.cardFoot}>
+        <span style={procStyles.cardMeta}><span style={procStyles.metaK}>归口</span>{d.owner}</span>
+        <span style={procStyles.cardMeta}><span style={procStyles.metaK}>页数</span><span className="mono">{d.pages}</span></span>
+        <span style={procStyles.cardMeta}><span style={procStyles.metaK}>更新</span><span className="mono">{d.updated}</span></span>
+      </div>
+    </article>
+  );
+}
+
+const procStyles = {
+  wrap:{ display:"flex", flexDirection:"column", gap:24, minWidth:0 },
+  head:{ display:"flex", justifyContent:"space-between", gap:24, alignItems:"flex-end", flexWrap:"wrap" },
+  eyebrow:{ fontSize:11, letterSpacing:".22em", color:"var(--accent-2)", fontWeight:600, marginBottom:10, fontFamily:"JetBrains Mono,monospace" },
+  h1:{ fontSize:30, fontWeight:600, margin:"0 0 8px", letterSpacing:"-.01em" },
+  h1Sub:{ fontSize:15, color:"var(--ink-3)", fontWeight:400, letterSpacing:"0" },
+  lede:{ color:"var(--ink-3)", margin:0, fontSize:13.5, lineHeight:1.7, maxWidth:640 },
+
+  statRow:{ display:"flex", gap:8, flexShrink:0 },
+  stat:{ minWidth:96, padding:"10px 14px", border:"1px solid var(--line)", borderRadius:"var(--r-md)", background:"rgba(255,255,255,.5)" },
+  statLabel:{ fontSize:10.5, color:"var(--ink-3)", letterSpacing:".08em", textTransform:"uppercase" },
+  statValue:{ fontSize:22, fontWeight:600, marginTop:4, fontFamily:"Manrope,sans-serif" },
+  statUnit:{ fontSize:11, color:"var(--ink-3)", marginLeft:4, fontWeight:400 },
+
+  controls:{ display:"flex", flexDirection:"column", gap:14 },
+  search:{
+    display:"flex", alignItems:"center", gap:10,
+    padding:"10px 14px", border:"1px solid var(--line)",
+    borderRadius:"var(--r-md)", background:"rgba(255,255,255,.55)",
+    color:"var(--ink-3)",
+  },
+  searchInput:{ flex:1, background:"transparent", border:"none", outline:"none", fontSize:13, color:"var(--ink)" },
+
+  chips:{ display:"flex", flexWrap:"wrap", gap:6 },
+  chip:{
+    display:"inline-flex", alignItems:"center", gap:8,
+    fontSize:12, padding:"6px 12px", borderRadius:999,
+    background:"transparent", color:"var(--ink-2)",
+    border:"1px solid var(--line)",
+    transition:"all .15s",
+  },
+  chipActive:{
+    background:"linear-gradient(180deg, rgba(91,140,255,.18), rgba(91,140,255,.06))",
+    border:"1px solid rgba(91,140,255,.45)",
+    color:"var(--ink)",
+  },
+  chipCount:{ fontSize:10.5, color:"var(--ink-3)", fontFamily:"JetBrains Mono,monospace" },
+
+  grid:{
+    display:"grid",
+    gridTemplateColumns:"repeat(auto-fill, minmax(232px, 1fr))",
+    gap:12,
+  },
+  empty:{ gridColumn:"1/-1", padding:"40px", textAlign:"center", color:"var(--ink-3)", border:"1px dashed var(--line-2)", borderRadius:"var(--r-md)" },
+
+  card:{
+    position:"relative",
+    padding:"14px 14px 12px",
+    background:"linear-gradient(180deg, rgba(248,250,253,.65), rgba(255,255,255,.5))",
+    border:"1px solid var(--line)",
+    borderRadius:"var(--r-md)",
+    display:"flex", flexDirection:"column", gap:8,
+    minHeight:172,
+    transition:"all .18s",
+    cursor:"pointer",
+  },
+  cardTop:{ display:"flex", justifyContent:"space-between", alignItems:"center" },
+  docGlyph:{
+    width:30, height:30, borderRadius:8,
+    display:"flex", alignItems:"center", justifyContent:"center",
+    background:"rgba(91,140,255,.08)",
+    border:"1px solid rgba(91,140,255,.22)",
+    color:"var(--accent-2)", fontSize:16, fontWeight:600,
+  },
+  cardVer:{ fontSize:10.5, color:"var(--ink-3)", padding:"3px 6px", borderRadius:4, background:"rgba(15,22,38,.04)", border:"1px solid var(--line)" },
+  cardId:{ fontSize:10.5, color:"var(--ink-4)", letterSpacing:".05em" },
+  cardName:{ fontSize:13.5, color:"var(--ink)", fontWeight:500, lineHeight:1.45, marginTop:-2 },
+  cardTags:{ display:"flex", flexWrap:"wrap", gap:4, marginTop:"auto" },
+  tag:{ fontSize:10.5, padding:"2px 7px", borderRadius:4, background:"rgba(122,168,255,.06)", border:"1px solid rgba(122,168,255,.18)", color:"var(--ink-2)" },
+  cardFoot:{ display:"flex", justifyContent:"space-between", gap:6, paddingTop:8, borderTop:"1px dashed var(--line-2)", flexWrap:"wrap" },
+  cardMeta:{ fontSize:10.5, color:"var(--ink-2)", display:"flex", alignItems:"center", gap:4 },
+  metaK:{ color:"var(--ink-4)" },
+};
+
+window.ProcessTab = ProcessTab;
+
+</script>
+
+<!-- ========== failure.jsx  —  Tab 2 — 失效分析 (grouped by OEM) ========== -->
+<script type="text/babel" data-source="failure.jsx">
+/* ---------- Tab 2: 失效分析 (grouped by OEM) ---------- */
+
+function FailureTab(){
+  const [activeOEM, setActiveOEM] = React.useState(FAILURE_GROUPS[0].oem);
+  const [typeFilter, setTypeFilter] = React.useState("全部");
+  const active = FAILURE_GROUPS.find(g=>g.oem===activeOEM);
+
+  const totals = React.useMemo(()=>{
+    let cases=0, open=0;
+    FAILURE_GROUPS.forEach(g => { cases+=g.stats.cases; open+=g.stats.open; });
+    return { cases, open, oems: FAILURE_GROUPS.length };
+  },[]);
+
+  const items = active.items.filter(it => typeFilter==="全部" || it.type===typeFilter);
+
+  return (
+    <div style={failStyles.wrap}>
+
+      <header style={failStyles.head}>
+        <div>
+          <div style={failStyles.eyebrow}>FAILURE ANALYSIS · CUSTOMER CLUSTERS</div>
+          <h1 style={failStyles.h1}>失效分析 <span style={failStyles.h1Sub}>· 按客户车企聚类的电池包失效库</span></h1>
+          <p style={failStyles.lede}>
+            汇集客诉失效、测试失效与产线失效共
+            <b style={{color:"var(--ink)"}}> {totals.cases} </b>起，覆盖
+            <b style={{color:"var(--ink)"}}> {totals.oems} </b>个海外车企客户。智能体可基于失效代码、车型、根因关键字做聚类与历史对比。
+          </p>
+        </div>
+        <div style={failStyles.statRow}>
+          <Stat label="累计失效案例" value={totals.cases} unit="例"/>
+          <Stat label="客户簇" value={totals.oems} unit="个"/>
+          <Stat label="未关闭" value={totals.open} unit="例" tone="warn"/>
+        </div>
+      </header>
+
+      {/* OEM tab strip */}
+      <div style={failStyles.oemRow}>
+        {FAILURE_GROUPS.map(g=>(
+          <button key={g.oem}
+            onClick={()=>{ setActiveOEM(g.oem); setTypeFilter("全部"); }}
+            style={{
+              ...failStyles.oemBtn,
+              ...(activeOEM===g.oem ? {
+                ...failStyles.oemBtnActive,
+                boxShadow:`inset 0 -2px 0 ${g.color}`,
+              } : {})
+            }}>
+            <span style={{...failStyles.oemDot, background:g.color}}/>
+            <span style={failStyles.oemName}>{g.oem}</span>
+            <span style={failStyles.oemRegion}>{g.region}</span>
+            <span style={failStyles.oemCount} className="mono">{g.stats.cases}</span>
+          </button>
+        ))}
+      </div>
+
+      {/* active OEM cluster summary */}
+      <section style={{...failStyles.cluster, borderLeft:`3px solid ${active.color}`}}>
+        <div style={failStyles.clusterTop}>
+          <div>
+            <div style={failStyles.clusterOEM}>
+              {active.oem}
+              <span style={{...failStyles.clusterDot, background:active.color}}/>
+            </div>
+            <div style={failStyles.clusterPlatform}>{active.platform}</div>
+          </div>
+          <div style={failStyles.clusterStats}>
+            <ClusterStat k="案例总数" v={active.stats.cases}/>
+            <ClusterStat k="进行中" v={active.stats.open} tone="warn"/>
+            <ClusterStat k="已关闭" v={active.stats.closed} tone="ok"/>
+            <ClusterStat k="平均关闭周期 (MTTR)" v={active.stats.mttr}/>
+          </div>
+        </div>
+
+        {/* type filter */}
+        <div style={failStyles.typeRow}>
+          {["全部","客诉失效","测试失效","产线失效"].map(t=>(
+            <button key={t}
+              onClick={()=>setTypeFilter(t)}
+              style={{
+                ...failStyles.typeBtn,
+                ...(typeFilter===t ? failStyles.typeBtnActive : {})
+              }}>
+              {t}
+            </button>
+          ))}
+        </div>
+
+        {/* table-like list */}
+        <div style={failStyles.tableHead}>
+          <span style={{...failStyles.col, width:130}}>失效代码</span>
+          <span style={{...failStyles.col, flex:1}}>失效模式</span>
+          <span style={{...failStyles.col, width:90}}>类型</span>
+          <span style={{...failStyles.col, width:60}}>等级</span>
+          <span style={{...failStyles.col, width:200, flex:1}}>初步根因</span>
+          <span style={{...failStyles.col, width:96}}>日期</span>
+          <span style={{...failStyles.col, width:96}}>状态</span>
+        </div>
+        <div style={failStyles.tableBody}>
+          {items.map(it => <FailRow key={it.code} it={it} color={active.color}/>)}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function ClusterStat({k,v,tone}){
+  const color = tone==="ok" ? "var(--ok)" : tone==="warn" ? "var(--warn)" : "var(--ink)";
+  return (
+    <div style={failStyles.cStat}>
+      <div style={failStyles.cStatK}>{k}</div>
+      <div style={{...failStyles.cStatV, color}}>{v}</div>
+    </div>
+  );
+}
+
+function SevBadge({sev}){
+  const palette = {
+    A:{ bg:"rgba(224,122,122,.12)", bd:"rgba(224,122,122,.4)", fg:"#f08e8e" },
+    B:{ bg:"rgba(229,176,97,.12)", bd:"rgba(229,176,97,.4)", fg:"#f3c07a" },
+    C:{ bg:"rgba(87,199,154,.12)", bd:"rgba(87,199,154,.4)", fg:"#76d4af" },
+  };
+  const p = palette[sev] || palette.C;
+  return (
+    <span style={{
+      fontSize:10.5, fontWeight:600, fontFamily:"JetBrains Mono,monospace",
+      padding:"2px 7px", borderRadius:4,
+      background:p.bg, border:`1px solid ${p.bd}`, color:p.fg,
+    }}>{sev}</span>
+  );
+}
+
+function StatusBadge({status}){
+  const palette = {
+    "已关闭":   { bg:"rgba(87,199,154,.1)",  bd:"rgba(87,199,154,.35)", fg:"#76d4af" },
+    "分析中":   { bg:"rgba(91,140,255,.1)",  bd:"rgba(91,140,255,.35)", fg:"#7aa8ff" },
+    "对策验证": { bg:"rgba(229,176,97,.1)",  bd:"rgba(229,176,97,.35)", fg:"#f3c07a" },
+  };
+  const p = palette[status] || palette["分析中"];
+  return (
+    <span style={{
+      fontSize:10.5, padding:"3px 8px", borderRadius:999,
+      background:p.bg, border:`1px solid ${p.bd}`, color:p.fg,
+    }}>{status}</span>
+  );
+}
+
+function TypeChip({type}){
+  return <span style={failStyles.typeChip}>{type}</span>;
+}
+
+function FailRow({it,color}){
+  return (
+    <div style={failStyles.row}>
+      <span style={{...failStyles.col, width:130}}>
+        <span style={{...failStyles.rowDot, background:color}}/>
+        <span className="mono" style={{color:"var(--ink-2)", fontSize:11.5}}>{it.code}</span>
+      </span>
+      <span style={{...failStyles.col, flex:1, color:"var(--ink)", fontWeight:500, fontSize:13}}>{it.title}</span>
+      <span style={{...failStyles.col, width:90}}><TypeChip type={it.type}/></span>
+      <span style={{...failStyles.col, width:60}}><SevBadge sev={it.sev}/></span>
+      <span style={{...failStyles.col, width:200, flex:1, color:"var(--ink-2)", fontSize:12.5}}>{it.root}</span>
+      <span style={{...failStyles.col, width:96, color:"var(--ink-3)", fontSize:11.5}} className="mono">{it.date}</span>
+      <span style={{...failStyles.col, width:96}}><StatusBadge status={it.status}/></span>
+    </div>
+  );
+}
+
+const failStyles = {
+  wrap:{ display:"flex", flexDirection:"column", gap:24, minWidth:0 },
+  head:{ display:"flex", justifyContent:"space-between", gap:24, alignItems:"flex-end", flexWrap:"wrap" },
+  eyebrow:{ fontSize:11, letterSpacing:".22em", color:"var(--accent-2)", fontWeight:600, marginBottom:10, fontFamily:"JetBrains Mono,monospace" },
+  h1:{ fontSize:30, fontWeight:600, margin:"0 0 8px", letterSpacing:"-.01em" },
+  h1Sub:{ fontSize:15, color:"var(--ink-3)", fontWeight:400, letterSpacing:"0" },
+  lede:{ color:"var(--ink-3)", margin:0, fontSize:13.5, lineHeight:1.7, maxWidth:680 },
+  statRow:{ display:"flex", gap:8, flexShrink:0 },
+
+  oemRow:{
+    display:"flex", flexWrap:"wrap", gap:0,
+    borderBottom:"1px solid var(--line)",
+  },
+  oemBtn:{
+    display:"flex", alignItems:"center", gap:8,
+    padding:"10px 14px",
+    fontSize:12.5, color:"var(--ink-3)",
+    background:"transparent",
+    borderBottom:"2px solid transparent",
+    marginBottom:-1,
+    transition:"all .15s",
+  },
+  oemBtnActive:{
+    color:"var(--ink)",
+    background:"linear-gradient(180deg, transparent, rgba(91,140,255,.06))",
+  },
+  oemDot:{ width:8, height:8, borderRadius:8 },
+  oemName:{ fontWeight:500 },
+  oemRegion:{ fontSize:10, color:"var(--ink-4)", fontFamily:"JetBrains Mono,monospace", padding:"1px 5px", border:"1px solid var(--line)", borderRadius:3 },
+  oemCount:{ fontSize:10.5, color:"var(--ink-3)" },
+
+  cluster:{
+    padding:"20px 22px",
+    background:"linear-gradient(180deg, rgba(248,250,253,.55), rgba(255,255,255,.4))",
+    border:"1px solid var(--line)",
+    borderRadius:"var(--r-lg)",
+    display:"flex", flexDirection:"column", gap:16,
+  },
+  clusterTop:{ display:"flex", justifyContent:"space-between", gap:16, alignItems:"flex-end", flexWrap:"wrap" },
+  clusterOEM:{ fontSize:22, fontWeight:600, display:"flex", alignItems:"center", gap:10 },
+  clusterDot:{ width:8, height:8, borderRadius:8 },
+  clusterPlatform:{ fontSize:12.5, color:"var(--ink-3)", marginTop:4, letterSpacing:".02em" },
+  clusterStats:{ display:"flex", gap:20 },
+  cStat:{ display:"flex", flexDirection:"column", gap:2 },
+  cStatK:{ fontSize:10.5, color:"var(--ink-4)", letterSpacing:".06em", textTransform:"uppercase" },
+  cStatV:{ fontSize:18, fontWeight:600, fontFamily:"Manrope,sans-serif" },
+
+  typeRow:{ display:"flex", gap:6 },
+  typeBtn:{
+    fontSize:11.5, padding:"5px 12px", borderRadius:999,
+    background:"transparent", color:"var(--ink-3)",
+    border:"1px solid var(--line)",
+    transition:"all .15s",
+  },
+  typeBtnActive:{
+    background:"rgba(91,140,255,.1)", color:"var(--ink)",
+    border:"1px solid rgba(91,140,255,.35)",
+  },
+
+  tableHead:{
+    display:"flex", alignItems:"center", gap:12,
+    padding:"10px 12px",
+    fontSize:10.5, color:"var(--ink-4)", letterSpacing:".1em", textTransform:"uppercase",
+    borderBottom:"1px solid var(--line)",
+    background:"rgba(15,22,38,.025)",
+    borderRadius:"6px 6px 0 0",
+  },
+  col:{ display:"flex", alignItems:"center", gap:6 },
+  tableBody:{ display:"flex", flexDirection:"column" },
+  row:{
+    display:"flex", alignItems:"center", gap:12,
+    padding:"12px 12px",
+    borderBottom:"1px solid var(--line)",
+    transition:"background .15s",
+  },
+  rowDot:{ width:5, height:5, borderRadius:5 },
+  typeChip:{
+    fontSize:10.5, color:"var(--ink-2)",
+    padding:"2px 7px", borderRadius:4,
+    background:"rgba(15,22,38,.02)", border:"1px solid var(--line)",
+  },
+};
+
+window.FailureTab = FailureTab;
+
+</script>
+
+<!-- ========== customer.jsx  —  Tab 3 — 客户需求管理 (overseas OEM projects) ========== -->
+<script type="text/babel" data-source="customer.jsx">
+/* ---------- Tab 3: 客户需求管理 (overseas OEM projects) ---------- */
+
+function CustomerTab(){
+  const [activeId, setActiveId] = React.useState(CUSTOMER_PROJECTS[0].id);
+  const active = CUSTOMER_PROJECTS.find(p => p.id===activeId);
+
+  const stats = React.useMemo(()=>{
+    const byPhase = {};
+    CUSTOMER_PROJECTS.forEach(p => byPhase[p.phase] = (byPhase[p.phase]||0)+1);
+    return {
+      total: CUSTOMER_PROJECTS.length,
+      oems: new Set(CUSTOMER_PROJECTS.map(p=>p.oem)).size,
+      files: CUSTOMER_PROJECTS.reduce((a,p)=>a+p.files.length,0),
+      deltas: CUSTOMER_PROJECTS.reduce((a,p)=>a+p.deltas,0),
+      byPhase,
+    };
+  },[]);
+
+  return (
+    <div style={custStyles.wrap}>
+
+      <header style={custStyles.head}>
+        <div>
+          <div style={custStyles.eyebrow}>CUSTOMER REQUIREMENTS · OVERSEAS OEM PROJECTS</div>
+          <h1 style={custStyles.h1}>客户需求管理 <span style={custStyles.h1Sub}>· 海外车企项目与需求文档</span></h1>
+          <p style={custStyles.lede}>
+            管理 <b style={{color:"var(--ink)"}}>{stats.total}</b> 个在研海外车企项目，共
+            <b style={{color:"var(--ink)"}}> {stats.files} </b>份客户输入文件。
+            智能体可基于 RFQ / SSTS / 通讯矩阵等结构化需求做对比、回写与差异追踪。
+          </p>
+        </div>
+        <div style={custStyles.statRow}>
+          <Stat label="在研项目" value={stats.total} unit="个"/>
+          <Stat label="海外客户" value={stats.oems} unit="家"/>
+          <Stat label="本月需求增量" value={stats.deltas} unit="处" tone="accent"/>
+        </div>
+      </header>
+
+      {/* phase legend */}
+      <div style={custStyles.phaseLegend}>
+        <span style={custStyles.legendLabel}>项目阶段分布</span>
+        {Object.entries(stats.byPhase).map(([p,n])=>(
+          <span key={p} style={custStyles.legendItem}>
+            <PhaseBadge phase={p}/>
+            <span style={custStyles.legendCount} className="mono">{n}</span>
+          </span>
+        ))}
+      </div>
+
+      {/* split: list + detail */}
+      <div style={custStyles.split}>
+
+        {/* left: project list */}
+        <div style={custStyles.list}>
+          <div style={custStyles.listHead}>
+            <span>项目</span>
+            <span style={{marginLeft:"auto", fontSize:10.5, color:"var(--ink-4)"}}>SOP · 阶段</span>
+          </div>
+          {CUSTOMER_PROJECTS.map(p=>(
+            <button key={p.id}
+              onClick={()=>setActiveId(p.id)}
+              style={{
+                ...custStyles.listItem,
+                ...(activeId===p.id ? custStyles.listItemActive : {})
+              }}>
+              <div style={custStyles.listItemTop}>
+                <span style={custStyles.listOEM}>{p.oem}</span>
+                <span style={custStyles.listSop} className="mono">SOP {p.sop}</span>
+              </div>
+              <div style={custStyles.listProj}>{p.proj}</div>
+              <div style={custStyles.listFoot}>
+                <PhaseBadge phase={p.phase}/>
+                <span style={custStyles.listId} className="mono">{p.id}</span>
+                {p.deltas>0 && (
+                  <span style={custStyles.deltaPill}>
+                    Δ {p.deltas}
+                  </span>
+                )}
+              </div>
+            </button>
+          ))}
+        </div>
+
+        {/* right: project detail */}
+        <div style={custStyles.detail}>
+          <ProjectDetail p={active}/>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function PhaseBadge({phase}){
+  const palette = {
+    "RFQ":      { bg:"rgba(126,200,255,.1)", bd:"rgba(126,200,255,.35)", fg:"#9ad3ff" },
+    "RFQ-Lock": { bg:"rgba(91,140,255,.1)",  bd:"rgba(91,140,255,.35)",  fg:"#7aa8ff" },
+    "A-Sample": { bg:"rgba(154,163,184,.1)", bd:"rgba(154,163,184,.35)", fg:"#c4ccdc" },
+    "B-Sample": { bg:"rgba(91,208,160,.1)",  bd:"rgba(91,208,160,.35)",  fg:"#76d4af" },
+    "C-Sample": { bg:"rgba(224,138,82,.1)",  bd:"rgba(224,138,82,.35)",  fg:"#eea878" },
+    "PPAP":     { bg:"rgba(229,176,97,.1)",  bd:"rgba(229,176,97,.4)",   fg:"#f3c07a" },
+  };
+  const p = palette[phase] || { bg:"rgba(15,22,38,.025)", bd:"var(--line)", fg:"var(--ink-2)" };
+  return (
+    <span style={{
+      fontSize:10.5, fontWeight:600, padding:"2px 8px", borderRadius:4,
+      background:p.bg, border:`1px solid ${p.bd}`, color:p.fg,
+      fontFamily:"JetBrains Mono,monospace", letterSpacing:".02em",
+    }}>{phase}</span>
+  );
+}
+
+function fileExt(name){
+  const m = name.match(/\.([^.]+)$/);
+  return m ? m[1].toLowerCase() : "—";
+}
+function extColor(ext){
+  return {
+    pdf:"#e07a7a", docx:"#7aa8ff", doc:"#7aa8ff",
+    xlsx:"#76d4af", xlsm:"#76d4af", xls:"#76d4af",
+    dbc:"#eea878", zip:"#b9a1ff", step:"#b9a1ff",
+  }[ext] || "#9aa3b8";
+}
+
+function ProjectDetail({p}){
+  return (
+    <div>
+      <div style={custStyles.dTop}>
+        <div>
+          <div style={custStyles.dOEMLine}>
+            <span style={custStyles.dOEM}>{p.oem}</span>
+            <span style={custStyles.dSep}>·</span>
+            <span style={custStyles.dId} className="mono">{p.id}</span>
+          </div>
+          <div style={custStyles.dProj}>{p.proj}</div>
+        </div>
+        <PhaseBadge phase={p.phase}/>
+      </div>
+
+      <div style={custStyles.dMeta}>
+        <DM k="客户对接" v={p.owner}/>
+        <DM k="RFQ 发起" v={p.rfqDate} mono/>
+        <DM k="最近客户回信" v={p.lastReply} mono/>
+        <DM k="SOP 目标" v={p.sop} mono/>
+        <DM k="本月需求增量" v={`${p.deltas} 处`} tone={p.deltas>0?"accent":""}/>
+      </div>
+
+      <div style={custStyles.dFilesHead}>
+        <span>客户输入文件</span>
+        <span style={{marginLeft:"auto", fontSize:10.5, color:"var(--ink-4)"}} className="mono">{p.files.length} files · 已索引</span>
+      </div>
+
+      <div style={custStyles.dFiles}>
+        {p.files.map((f,i)=>{
+          const ext = fileExt(f);
+          return (
+            <div key={i} style={custStyles.fileRow}>
+              <div style={{...custStyles.extBadge, color:extColor(ext), borderColor:extColor(ext)+"55"}} className="mono">
+                {ext.toUpperCase()}
+              </div>
+              <div style={custStyles.fileName}>{f}</div>
+              <div style={custStyles.fileTag}>已向量化</div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function DM({k,v,mono,tone}){
+  const color = tone==="accent" ? "var(--accent-2)" : "var(--ink)";
+  return (
+    <div style={custStyles.dm}>
+      <div style={custStyles.dmK}>{k}</div>
+      <div style={{...custStyles.dmV, color, fontFamily: mono ? "JetBrains Mono,monospace" : "inherit"}}>{v}</div>
+    </div>
+  );
+}
+
+const custStyles = {
+  wrap:{ display:"flex", flexDirection:"column", gap:24, minWidth:0 },
+  head:{ display:"flex", justifyContent:"space-between", gap:24, alignItems:"flex-end", flexWrap:"wrap" },
+  eyebrow:{ fontSize:11, letterSpacing:".22em", color:"var(--accent-2)", fontWeight:600, marginBottom:10, fontFamily:"JetBrains Mono,monospace" },
+  h1:{ fontSize:30, fontWeight:600, margin:"0 0 8px", letterSpacing:"-.01em" },
+  h1Sub:{ fontSize:15, color:"var(--ink-3)", fontWeight:400 },
+  lede:{ color:"var(--ink-3)", margin:0, fontSize:13.5, lineHeight:1.7, maxWidth:680 },
+  statRow:{ display:"flex", gap:8, flexShrink:0 },
+
+  phaseLegend:{
+    display:"flex", alignItems:"center", gap:14, flexWrap:"wrap",
+    padding:"10px 14px",
+    border:"1px solid var(--line)", borderRadius:"var(--r-md)",
+    background:"rgba(255,255,255,.5)",
+  },
+  legendLabel:{ fontSize:10.5, color:"var(--ink-4)", letterSpacing:".1em", textTransform:"uppercase", marginRight:6 },
+  legendItem:{ display:"inline-flex", alignItems:"center", gap:6 },
+  legendCount:{ fontSize:10.5, color:"var(--ink-3)" },
+
+  split:{
+    display:"grid", gridTemplateColumns:"320px 1fr", gap:16,
+    alignItems:"start",
+  },
+
+  list:{
+    display:"flex", flexDirection:"column",
+    border:"1px solid var(--line)", borderRadius:"var(--r-md)",
+    background:"rgba(255,255,255,.5)",
+    overflow:"hidden",
+    maxHeight:680,
+    overflowY:"auto",
+  },
+  listHead:{
+    display:"flex", alignItems:"center",
+    padding:"10px 14px",
+    fontSize:10.5, color:"var(--ink-4)", letterSpacing:".1em", textTransform:"uppercase",
+    borderBottom:"1px solid var(--line)",
+    background:"rgba(15,22,38,.025)",
+    position:"sticky", top:0, zIndex:1,
+  },
+  listItem:{
+    display:"flex", flexDirection:"column", gap:6,
+    padding:"12px 14px",
+    borderBottom:"1px solid var(--line)",
+    background:"transparent", textAlign:"left",
+    transition:"background .15s",
+    borderLeft:"2px solid transparent",
+  },
+  listItemActive:{
+    background:"linear-gradient(90deg, rgba(91,140,255,.12), transparent 60%)",
+    borderLeft:"2px solid var(--accent)",
+  },
+  listItemTop:{ display:"flex", justifyContent:"space-between", alignItems:"center", gap:8 },
+  listOEM:{ fontSize:12.5, color:"var(--ink)", fontWeight:600, letterSpacing:".01em" },
+  listSop:{ fontSize:10.5, color:"var(--ink-3)" },
+  listProj:{ fontSize:12.5, color:"var(--ink-2)", lineHeight:1.45 },
+  listFoot:{ display:"flex", alignItems:"center", gap:8 },
+  listId:{ fontSize:10, color:"var(--ink-4)" },
+  deltaPill:{
+    marginLeft:"auto",
+    fontSize:10, color:"var(--accent-2)",
+    padding:"1px 6px", borderRadius:4,
+    background:"rgba(91,140,255,.1)", border:"1px solid rgba(91,140,255,.3)",
+    fontFamily:"JetBrains Mono,monospace",
+  },
+
+  detail:{
+    padding:"22px 24px",
+    border:"1px solid var(--line)",
+    borderRadius:"var(--r-lg)",
+    background:"linear-gradient(180deg, rgba(248,250,253,.6), rgba(255,255,255,.45))",
+    minHeight:680,
+  },
+  dTop:{ display:"flex", justifyContent:"space-between", alignItems:"flex-start", gap:16 },
+  dOEMLine:{ display:"flex", alignItems:"center", gap:8, color:"var(--ink-3)", fontSize:12 },
+  dOEM:{ color:"var(--ink)", fontSize:13, fontWeight:600, letterSpacing:".02em" },
+  dSep:{ color:"var(--ink-4)" },
+  dId:{ color:"var(--ink-3)" },
+  dProj:{ fontSize:20, fontWeight:600, marginTop:6, color:"var(--ink)" },
+
+  dMeta:{
+    display:"grid", gridTemplateColumns:"repeat(auto-fit, minmax(140px, 1fr))",
+    gap:16, marginTop:20, paddingTop:18, paddingBottom:20,
+    borderTop:"1px dashed var(--line-2)", borderBottom:"1px dashed var(--line-2)",
+  },
+  dm:{ display:"flex", flexDirection:"column", gap:4 },
+  dmK:{ fontSize:10.5, color:"var(--ink-4)", letterSpacing:".08em", textTransform:"uppercase" },
+  dmV:{ fontSize:13.5, color:"var(--ink)" },
+
+  dFilesHead:{
+    display:"flex", alignItems:"center",
+    marginTop:22, marginBottom:10,
+    fontSize:11, color:"var(--ink-3)", letterSpacing:".1em", textTransform:"uppercase",
+  },
+  dFiles:{ display:"flex", flexDirection:"column", gap:6 },
+  fileRow:{
+    display:"flex", alignItems:"center", gap:12,
+    padding:"10px 14px",
+    border:"1px solid var(--line)", borderRadius:"var(--r-md)",
+    background:"rgba(255,255,255,.55)",
+    transition:"all .15s",
+  },
+  extBadge:{
+    width:48, height:24, borderRadius:5,
+    border:"1px solid",
+    display:"flex", alignItems:"center", justifyContent:"center",
+    fontSize:10, fontWeight:600, letterSpacing:".05em",
+    background:"rgba(15,22,38,.04)",
+  },
+  fileName:{ flex:1, fontSize:13, color:"var(--ink)" },
+  fileTag:{
+    fontSize:10.5, color:"var(--ok)",
+    padding:"2px 8px", borderRadius:4,
+    background:"rgba(87,199,154,.08)", border:"1px solid rgba(87,199,154,.3)",
+  },
+};
+
+window.CustomerTab = CustomerTab;
+
+</script>
+
+<!-- ========== app.jsx  —  App shell — top bar, tabs, Tweaks integration ========== -->
+<script type="text/babel" data-source="app.jsx">
+/* ---------- App shell with three tabs ---------- */
+
+const TABS = [
+  { key:"process",  label:"SC 流程助手",   kindLabel:"SC 流程助手", code:"01",
+    desc:"流程与体系文件检索" },
+  { key:"failure",  label:"失效分析",       kindLabel:"失效分析",     code:"02",
+    desc:"按客户车企聚类的失效库" },
+  { key:"customer", label:"客户需求管理",   kindLabel:"客户需求管理", code:"03",
+    desc:"海外车企项目与需求文档" },
+];
+
+function App(){
+  const [tab, setTab] = React.useState("process");
+  const current = TABS.find(t => t.key===tab);
+
+  const [t, setTweak] = useTweaks(window.TWEAKS_DEFAULTS);
+
+  React.useEffect(()=>{
+    applyTheme({ accent: t.accent, density: t.density });
+  }, [t.accent, t.density]);
+
+  const apiConfig = {
+    useRealApi: t.useRealApi,
+    apiBaseUrl: t.apiBaseUrl,
+    apiKey:     t.apiKey,
+    userId:     t.userId,
+  };
+
+  const paletteOptions = Object.entries(PALETTES).map(([key, p]) => ({
+    value: key, label: p.label, colors: p.swatch,
+  }));
+
+  return (
+    <div style={shellStyles.shell}>
+
+      {/* top bar */}
+      <header style={shellStyles.topbar}>
+        <div style={shellStyles.brand}>
+          <div style={shellStyles.brandMark}>
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+              <rect x="3" y="6" width="14" height="12" rx="2" stroke="#7aa8ff" strokeWidth="1.6"/>
+              <rect x="17.5" y="9.5" width="3" height="5" rx="1" fill="#7aa8ff"/>
+              <path d="M7 12 h6 M10 9 v6" stroke="#7aa8ff" strokeWidth="1.6" strokeLinecap="round"/>
+            </svg>
+          </div>
+          <div>
+            <div style={shellStyles.brandName}>Cell&nbsp;<span style={{color:"var(--accent-2)"}}>·</span>&nbsp;OS</div>
+            <div style={shellStyles.brandSub}>电池包智能体协作平台</div>
+          </div>
+        </div>
+
+        <div style={shellStyles.topMid}>
+          <div style={shellStyles.crumb}>
+            <span style={shellStyles.crumbDim}>知识库</span>
+            <span style={shellStyles.crumbSep}>/</span>
+            <span>{current.label}</span>
+          </div>
+        </div>
+
+        <div style={shellStyles.topRight}>
+          <div style={shellStyles.statusPill}>
+            <span style={shellStyles.statusDot}/>
+            Dify · v0.18 已接入
+          </div>
+          <div style={shellStyles.userPill}>
+            <div style={shellStyles.avatar}>WY</div>
+            <div>
+              <div style={shellStyles.userName}>Michael</div>
+              <div style={shellStyles.userRole}>SCEC · SCD</div>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      {/* tab strip */}
+      <nav style={shellStyles.tabbar}>
+        <div style={shellStyles.tabbarInner}>
+          {TABS.map(t=>(
+            <button key={t.key}
+              onClick={()=>setTab(t.key)}
+              style={{
+                ...shellStyles.tab,
+                ...(tab===t.key ? shellStyles.tabActive : {})
+              }}>
+              <span style={shellStyles.tabCode} className="mono">{t.code}</span>
+              <span style={shellStyles.tabLabel}>{t.label}</span>
+              <span style={shellStyles.tabDesc}>{t.desc}</span>
+              {tab===t.key && <span style={shellStyles.tabUnderline}/>}
+            </button>
+          ))}
+          <div style={{flex:1}}/>
+          <div style={shellStyles.tabbarMeta} className="mono">
+            <span>knowledge-base · {tab==="process" ? "24 docs" : tab==="failure" ? "7 OEM · 195 cases" : "12 projects"}</span>
+          </div>
+        </div>
+      </nav>
+
+      {/* content + chat */}
+      <main style={shellStyles.main}>
+        <section style={shellStyles.content}>
+          {tab==="process"  && <ProcessTab/>}
+          {tab==="failure"  && <FailureTab/>}
+          {tab==="customer" && <CustomerTab/>}
+        </section>
+        <ChatPanel kind={tab} kindLabel={current.kindLabel} apiConfig={apiConfig}/>
+      </main>
+
+      <TweaksPanel title="Tweaks · 主题与 API">
+        <TweakSection label="主题色板">
+          <PaletteSwatches
+            value={t.accent}
+            options={paletteOptions}
+            onChange={v => setTweak('accent', v)}
+          />
+        </TweakSection>
+
+        <TweakSection label="外观">
+          <TweakRadio
+            label="密度"
+            value={t.density}
+            options={[{value:"comfortable",label:"宽松"},{value:"compact",label:"紧凑"}]}
+            onChange={v => setTweak('density', v)}
+          />
+        </TweakSection>
+
+        <TweakSection label="Dify API 接入">
+          <TweakToggle
+            label="启用真实 API"
+            value={t.useRealApi}
+            onChange={v => setTweak('useRealApi', v)}
+          />
+          <TweakText
+            label="baseUrl"
+            value={t.apiBaseUrl}
+            placeholder="https://api.dify.ai/v1"
+            onChange={v => setTweak('apiBaseUrl', v)}
+          />
+          <TweakText
+            label="apiKey"
+            value={t.apiKey}
+            placeholder="app-xxxxxxxxxxxx"
+            onChange={v => setTweak('apiKey', v)}
+          />
+          <TweakText
+            label="userId"
+            value={t.userId}
+            placeholder="battery-platform-user"
+            onChange={v => setTweak('userId', v)}
+          />
+          <div style={{fontSize:11, color:"var(--ink-3)", lineHeight:1.55, marginTop:6, padding:"0 2px"}}>
+            启用后将以流式调用 <span className="mono">POST {`{baseUrl}`}/chat-messages</span>。关闭则使用内置模拟响应。
+          </div>
+        </TweakSection>
+      </TweaksPanel>
+    </div>
+  );
+}
+
+/* --- palette swatch grid (custom control within TweaksPanel) --- */
+function PaletteSwatches({ value, options, onChange }){
+  return (
+    <div style={{display:"grid", gridTemplateColumns:"repeat(5, 1fr)", gap:6, padding:"4px 2px"}}>
+      {options.map(opt => {
+        const active = opt.value === value;
+        return (
+          <button key={opt.value}
+            type="button"
+            onClick={()=>onChange(opt.value)}
+            title={opt.label}
+            style={{
+              position:"relative",
+              padding:5, borderRadius:7,
+              background:"rgba(15,22,38,.035)",
+              border: active ? `1.5px solid ${opt.colors[0]}` : "1px solid var(--line)",
+              cursor:"pointer", color:"inherit", fontFamily:"inherit",
+              display:"flex", flexDirection:"column", gap:4, alignItems:"stretch",
+              transition:"all .15s",
+            }}>
+            <div style={{display:"flex", gap:1, height:14, borderRadius:3, overflow:"hidden"}}>
+              {opt.colors.map((c,i)=>(
+                <div key={i} style={{flex:1, background:c}}/>
+              ))}
+            </div>
+            <div style={{fontSize:9.5, textAlign:"center", color: active ? "var(--ink)" : "var(--ink-3)", letterSpacing:".02em"}}>{opt.label}</div>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+const shellStyles = {
+  shell:{
+    maxWidth:1440, margin:"0 auto",
+    padding:"20px 28px 36px",
+    minHeight:"100vh",
+    display:"flex", flexDirection:"column",
+  },
+
+  topbar:{
+    display:"flex", alignItems:"center", gap:24,
+    padding:"10px 4px 18px",
+  },
+  brand:{ display:"flex", alignItems:"center", gap:12 },
+  brandMark:{
+    width:36, height:36, borderRadius:8,
+    background:"linear-gradient(135deg, rgba(91,140,255,.22), rgba(91,140,255,.04))",
+    border:"1px solid rgba(91,140,255,.35)",
+    display:"flex", alignItems:"center", justifyContent:"center",
+  },
+  brandName:{ fontSize:15, fontWeight:700, letterSpacing:".02em" },
+  brandSub:{ fontSize:11, color:"var(--ink-3)", marginTop:2 },
+
+  topMid:{ flex:1, display:"flex", justifyContent:"center" },
+  crumb:{
+    display:"flex", alignItems:"center", gap:8,
+    fontSize:12, color:"var(--ink-2)",
+    padding:"6px 14px",
+    border:"1px solid var(--line)", borderRadius:999,
+    background:"rgba(255,255,255,.5)",
+  },
+  crumbDim:{ color:"var(--ink-3)" },
+  crumbSep:{ color:"var(--ink-4)" },
+
+  topRight:{ display:"flex", alignItems:"center", gap:10 },
+  statusPill:{
+    display:"flex", alignItems:"center", gap:8,
+    fontSize:11.5, color:"var(--ink-2)",
+    padding:"6px 12px", borderRadius:999,
+    background:"rgba(87,199,154,.06)",
+    border:"1px solid rgba(87,199,154,.25)",
+  },
+  statusDot:{ width:6, height:6, borderRadius:6, background:"var(--ok)", boxShadow:"0 0 8px var(--ok)" },
+  userPill:{
+    display:"flex", alignItems:"center", gap:10,
+    padding:"4px 12px 4px 4px", borderRadius:999,
+    background:"rgba(255,255,255,.5)", border:"1px solid var(--line)",
+  },
+  avatar:{
+    width:30, height:30, borderRadius:999,
+    background:"linear-gradient(135deg, #5b8cff, #2a4aa0)",
+    color:"#fff", fontSize:11, fontWeight:600,
+    display:"flex", alignItems:"center", justifyContent:"center",
+    letterSpacing:".05em",
+  },
+  userName:{ fontSize:12, fontWeight:500 },
+  userRole:{ fontSize:10, color:"var(--ink-3)", marginTop:1 },
+
+  tabbar:{
+    borderTop:"1px solid var(--line)", borderBottom:"1px solid var(--line)",
+    background:"rgba(245,247,251,.5)",
+    backdropFilter:"blur(8px)",
+    position:"sticky", top:0, zIndex:10,
+  },
+  tabbarInner:{
+    display:"flex", alignItems:"stretch",
+  },
+  tab:{
+    position:"relative",
+    display:"flex", alignItems:"center", gap:10,
+    padding:"14px 22px",
+    color:"var(--ink-3)",
+    borderRight:"1px solid var(--line)",
+    transition:"all .15s",
+    minWidth:240,
+  },
+  tabActive:{
+    color:"var(--ink)",
+    background:"linear-gradient(180deg, rgba(91,140,255,.1), transparent)",
+  },
+  tabCode:{
+    fontSize:10.5, color:"var(--ink-4)",
+    padding:"2px 6px", borderRadius:4,
+    border:"1px solid var(--line)",
+    background:"rgba(15,22,38,.035)",
+  },
+  tabLabel:{ fontSize:14, fontWeight:600 },
+  tabDesc:{ fontSize:11, color:"var(--ink-4)", marginLeft:"auto" },
+  tabUnderline:{
+    position:"absolute", left:0, right:0, bottom:-1, height:2,
+    background:"linear-gradient(90deg, transparent, var(--accent), transparent)",
+  },
+  tabbarMeta:{
+    display:"flex", alignItems:"center",
+    padding:"0 22px",
+    fontSize:10.5, color:"var(--ink-4)",
+  },
+
+  main:{
+    display:"flex", gap:20,
+    paddingTop:28,
+    alignItems:"flex-start",
+    minWidth:0,
+  },
+  content:{
+    flex:1, minWidth:0,
+  },
+};
+
+const root = ReactDOM.createRoot(document.getElementById("root"));
+root.render(<App/>);
+
+</script>
+</body>
+</html>
